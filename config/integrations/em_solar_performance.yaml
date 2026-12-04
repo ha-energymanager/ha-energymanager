@@ -12,10 +12,7 @@ template:
       export_power_entity: sensor.inverter_export_power
       export_limit_entity: input_number.inverter_export_power_hardlimit
       export_limit_threshold: 0.95
-      battery_soc_entity: sensor.inverter_battery_level
-      battery_max_soc_entity: sensor.inverter_current_max_soc
       import_power_entity: sensor.inverter_import_power
-      battery_power_entity: sensor.inverter_battery_power
       snapshot_time: "04:10:00"
     sensor:
       - name: EM Solar Performance
@@ -49,27 +46,20 @@ template:
                 if export_power is not none and export_unit in ['W', 'kW'] else none %}
             {% set export_limit_w = states(export_limit_entity) | float(none) %}
             {% set export_valid = export_w is not none and export_limit_w is not none and export_limit_w > 0 %}
-            {% set near_export_limit = daylight and export_valid and export_w >= export_limit_w * export_limit_threshold %}
+            {% set near_export_limit = daylight and export_valid
+                and export_limit_w * export_limit_threshold <= export_w <= export_limit_w * (2 - export_limit_threshold) %}
             {% set enabled = states(curtailment_enabled_entity) %}
             {% set curtail = states(curtailment_entity) if daylight and enabled == 'on'
                 else 'off' if not daylight or enabled == 'off' else 'unknown' %}
 
-            {# Require a sustained export ceiling and little remaining battery absorption capacity.
-               Unknown inputs prevent estimation, but do not suppress the near-limit warning. #}
-            {% set soc = states(battery_soc_entity) | float(none) %}
-            {% set max_soc = states(battery_max_soc_entity) | float(none) %}
-            {% set powers = namespace(values=[]) %}
-            {% for entity in [import_power_entity, battery_power_entity] %}
-              {% set v = states(entity) | float(none) %}
-              {% set u = state_attr(entity, 'unit_of_measurement') %}
-              {% set powers.values = powers.values + [v * (1000 if u == 'kW' else 1) if v is not none and u in ['W', 'kW'] else none] %}
-            {% endfor %}
-            {% set import_w, battery_w = powers.values %}
-            {% set limit_inputs_valid = export_valid and import_w is not none and battery_w is not none
-                and soc is not none and max_soc is not none and 0 <= soc <= 100 and 0 < max_soc <= 100 %}
+            {# Export-limit curtailment is estimated independently of battery SOC and charge rate. #}
+            {% set import_power = states(import_power_entity) | float(none) %}
+            {% set import_unit = state_attr(import_power_entity, 'unit_of_measurement') %}
+            {% set import_w = import_power * (1000 if import_unit == 'kW' else 1)
+                if import_power is not none and import_unit in ['W', 'kW'] else none %}
+            {% set limit_inputs_valid = export_valid and import_w is not none %}
             {% set limit_candidate = daylight and curtail == 'off' and limit_inputs_valid
-                and near_export_limit and export_w <= export_limit_w * 1.05
-                and soc >= max_soc - 1 and 0 <= import_w <= 100 and battery_w | abs <= 200 %}
+                and near_export_limit and 0 <= import_w <= 100 %}
 
             {# Store interval estimates before the interval occurs, not a later revised forecast. #}
             {% set expected = namespace(kwh=none) %}
