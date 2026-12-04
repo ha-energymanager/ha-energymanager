@@ -13,6 +13,7 @@ template:
       export_limit_entity: input_number.inverter_export_power_hardlimit
       export_limit_threshold: 0.95
       import_power_entity: sensor.inverter_import_power
+      battery_discharge_entity: sensor.inverter_battery_discharging_power
       snapshot_time: "04:10:00"
     sensor:
       - name: EM Solar Performance
@@ -52,16 +53,19 @@ template:
             {% set curtail = states(curtailment_entity) if daylight and enabled == 'on'
                 else 'off' if not daylight or enabled == 'off' else 'unknown' %}
 
-            {# Export-limit curtailment is estimated independently of battery SOC and charge rate. #}
             {% set import_power = states(import_power_entity) | float(none) %}
             {% set import_unit = state_attr(import_power_entity, 'unit_of_measurement') %}
             {% set import_w = import_power * (1000 if import_unit == 'kW' else 1)
                 if import_power is not none and import_unit in ['W', 'kW'] else none %}
-            {% set limit_inputs_valid = export_valid and import_w is not none %}
+            {% set discharge_power = states(battery_discharge_entity) | float(none) %}
+            {% set discharge_unit = state_attr(battery_discharge_entity, 'unit_of_measurement') %}
+            {% set discharge_w = discharge_power * (1000 if discharge_unit == 'kW' else 1)
+                if discharge_power is not none and discharge_unit in ['W', 'kW'] else none %}
+            {% set limit_inputs_valid = export_valid and import_w is not none
+                and discharge_w is not none and discharge_w >= 0 %}
             {% set limit_candidate = daylight and curtail == 'off' and limit_inputs_valid
-                and near_export_limit and 0 <= import_w <= 100 %}
+                and near_export_limit and 0 <= import_w <= 100 and discharge_w == 0 %}
 
-            {# Store interval estimates before the interval occurs, not a later revised forecast. #}
             {% set expected = namespace(kwh=none) %}
             {% if daylight %}
               {% for item in state_attr(forecast_entity, 'detailedForecast') or [] %}
@@ -96,6 +100,9 @@ template:
                     actual_kwh=(meter - previous.opening_meter) if complete else none,
                     flags=flags, downtime_checked=previous.downtime_checked,
                     export_limit_minutes=previous.get('export_limit_minutes'),
+                    solar_limit_minutes=previous.get('solar_limit_minutes'),
+                    solar_limit_checked=previous.get('solar_limit_checked', false) and contiguous,
+                    export_legacy_estimate=previous.get('export_legacy_estimate', previous.get('export_estimated_minutes', 0) | float(0) > 0),
                     export_limit_checked=previous.get('export_limit_checked', false) and contiguous,
                     export_curtailed_kwh=previous.get('export_curtailed_kwh'),
                     export_estimated_minutes=previous.get('export_estimated_minutes'),
@@ -111,6 +118,7 @@ template:
                   flags=[] if midnight and meter is not none else ['meter_gap'],
                   downtime_checked=inverter_offline_entity is string and inverter_offline_entity != '',
                   export_limit_minutes=0, export_limit_checked=midnight, export_limit_last_near=false,
+                  solar_limit_minutes=0, solar_limit_checked=midnight, export_legacy_estimate=false,
                   export_curtailed_kwh=0, export_estimated_minutes=0,
                   export_estimate_checked=midnight, last_limit_candidate=false,
                   curtailed_kwh=0, curtailment_minutes=0, curtailment_estimated_minutes=0,
@@ -145,7 +153,7 @@ template:
             {% if elapsed not in [0, 300] or daylight_state not in ['above_horizon', 'below_horizon'] or curtail not in ['on', 'off'] %}
               {% set estimate_checked = false %}
             {% endif %}
-            {# Only estimate intervals with curtailment observed at both endpoints. #}
+
             {% if elapsed == 300 and last_curtail != curtail and (last_curtail == 'on' or curtail == 'on') %}
               {% set estimate_checked = false %}
             {% endif %}
@@ -159,6 +167,19 @@ template:
               {% endif %}
             {% endif %}
 
+            {% set previous_filtered = 'solar_limit_minutes' in previous %}
+            {% set prior_candidate = previous_filtered and previous.get('last_limit_candidate', false) %}
+            {% set solar_limit_minutes = previous.get('solar_limit_minutes') | float(0) %}
+            {% set solar_limit_checked = previous.get('solar_limit_checked', false) %}
+            {% set export_legacy_estimate = previous.get('export_legacy_estimate', previous.get('export_estimated_minutes', 0) | float(0) > 0) %}
+            {% if elapsed not in [0, 300] or daylight_state not in ['above_horizon', 'below_horizon']
+                or (daylight and (not limit_inputs_valid or curtail not in ['on', 'off'])) %}
+              {% set solar_limit_checked = false %}
+            {% endif %}
+            {% if elapsed == 300 and limit_candidate and prior_candidate %}
+              {% set solar_limit_minutes = solar_limit_minutes + 5 %}
+            {% endif %}
+
             {% set export_curtailed = previous.get('export_curtailed_kwh') | float(0) %}
             {% set export_estimated_minutes = previous.get('export_estimated_minutes') | float(0) %}
             {% set export_estimate_checked = previous.get('export_estimate_checked', false) %}
@@ -166,12 +187,12 @@ template:
                 or (daylight and (not limit_inputs_valid or curtail not in ['on', 'off'])) %}
               {% set export_estimate_checked = false %}
             {% endif %}
-            {% if elapsed == 300 and previous.get('last_limit_candidate', false) != limit_candidate %}
+            {% if elapsed == 300 and prior_candidate != limit_candidate %}
               {% set export_estimate_checked = false %}
             {% endif %}
-            {# EM and export-limit estimates are mutually exclusive for each interval. #}
+
             {% if elapsed == 300 and last_curtail == 'off' and curtail == 'off'
-                and limit_candidate and previous.get('last_limit_candidate', false) %}
+                and limit_candidate and prior_candidate %}
               {% if last_expected is not none and meter is not none and previous.last_meter is not none and meter >= previous.last_meter %}
                 {% set export_curtailed = export_curtailed + ([0, last_expected - (meter - previous.last_meter)] | max) %}
                 {% set export_estimated_minutes = export_estimated_minutes + 5 %}
@@ -209,6 +230,9 @@ template:
                     last_sample=ts, flags=quality.flags | unique | list,
                     export_limit_minutes=export_minutes, export_limit_checked=export_checked,
                     export_limit_last_near=near_export_limit,
+                    solar_limit_minutes=solar_limit_minutes,
+                    solar_limit_checked=solar_limit_checked,
+                    export_legacy_estimate=export_legacy_estimate,
                     export_curtailed_kwh=export_curtailed,
                     export_estimated_minutes=export_estimated_minutes,
                     export_estimate_checked=export_estimate_checked,
