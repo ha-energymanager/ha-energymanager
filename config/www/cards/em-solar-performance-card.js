@@ -47,7 +47,9 @@ function compare(dates, records) {
     const comparable = forecast > 0 && actual !== null && flags.length === 0;
     const exportLimitMinutes = energy(record?.export_limit_minutes);
     const exportLimitChecked = record?.export_limit_checked === true;
-    const potentiallyLimited = exportLimitMinutes > 0;
+    const solarLimitMinutes = energy(record?.solar_limit_minutes);
+    const solarLimitChecked = record?.solar_limit_checked === true;
+    const potentiallyLimited = solarLimitMinutes > 0;
     const curtailed = flags.includes("curtailed");
     const estimatedMinutes = energy(record?.curtailment_estimated_minutes);
     const curtailmentMinutes = energy(record?.curtailment_minutes);
@@ -55,6 +57,8 @@ function compare(dates, records) {
     const curtailedKwh = curtailed && estimatedMinutes > 0 ? energy(record?.curtailed_kwh) : null;
     const exportEstimatedMinutes = energy(record?.export_estimated_minutes);
     const exportEstimateChecked = record?.export_estimate_checked === true;
+    const legacyExportEstimate = record?.export_legacy_estimate === true ||
+      (solarLimitMinutes === null && exportEstimatedMinutes > 0);
     const exportCurtailedKwh = exportEstimatedMinutes > 0 ? energy(record?.export_curtailed_kwh) : null;
     const potential = actual !== null && (curtailedKwh !== null || exportCurtailedKwh !== null)
       ? actual + (curtailedKwh ?? 0) + (exportCurtailedKwh ?? 0) : null;
@@ -67,7 +71,7 @@ function compare(dates, records) {
       if (actual === null && !flags.includes("meter_gap") && !flags.includes("meter_reset")) explanation.push("Measured PV unavailable");
     }
     return { date, forecast, actual, comparable, explanation, downtimeChecked: record?.downtime_checked === true,
-      exportLimitMinutes, exportLimitChecked, potentiallyLimited, curtailed, curtailedKwh,
+      exportLimitMinutes, exportLimitChecked, solarLimitMinutes, solarLimitChecked, legacyExportEstimate, potentiallyLimited, curtailed, curtailedKwh,
       curtailmentMinutes, estimatedMinutes, estimateChecked, potential,
       exportEstimatedMinutes, exportEstimateChecked, exportCurtailedKwh,
       curtailmentOnly: curtailed && flags.length === 1 && forecast > 0 && actual !== null };
@@ -84,8 +88,9 @@ function compare(dates, records) {
     bias: forecastTotal > 0 ? (actualTotal - forecastTotal) / forecastTotal : null,
     downtimeChecked: comparable.every(day => day.downtimeChecked),
     exportLimitedDays: limited.length,
-    exportLimitMinutes: limited.reduce((total, day) => total + day.exportLimitMinutes, 0),
-    exportLimitChecked: comparable.every(day => day.exportLimitChecked),
+    exportLimitMinutes: limited.reduce((total, day) => total + day.solarLimitMinutes, 0),
+    exportLimitChecked: comparable.every(day => day.solarLimitChecked),
+    legacyExportDays: exportEstimatedDays.filter(day => day.legacyExportEstimate).length,
     exportEstimatedTotal, exportEstimatedDays: exportEstimatedDays.length,
     curtailedDays: curtailedDays.length, estimatedDays: estimatedDays.length,
     estimatedTotal: estimatedDays.reduce((total, day) => total + day.curtailedKwh, 0),
@@ -98,7 +103,7 @@ class EmSolarPerformanceCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `
       <style>
-        :host { display: block; }
+        :host { display: block; min-width: 0; max-width: 100%; }
         ha-card {
           --forecast-color: var(--primary-color, #3389c5);
           --actual-color: var(--energy-solar-color, #d88f18);
@@ -107,6 +112,8 @@ class EmSolarPerformanceCard extends HTMLElement {
           --muted: var(--secondary-text-color, #646970);
           color: var(--primary-text-color, #202329);
           padding: 16px;
+          box-sizing: border-box; min-width: 0; max-width: 100%;
+          container-type: inline-size;
         }
         [hidden] { display: none !important; }
         h2, p { margin: 0; }
@@ -122,7 +129,7 @@ class EmSolarPerformanceCard extends HTMLElement {
         #export-warning strong { display: block; color: var(--limit-color); margin-bottom: 3px; }
         .legend { display: flex; gap: 8px 14px; flex-wrap: wrap; margin-top: 14px; }
         .legend span { display: inline-flex; align-items: center; gap: 5px; }
-        .legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--swatch); }
+        .legend i { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 2px; background: var(--swatch); }
         .forecast { --swatch: var(--forecast-color); }
         .actual { --swatch: var(--actual-color); }
         .legend .excluded { --swatch: var(--muted); }
@@ -147,12 +154,49 @@ class EmSolarPerformanceCard extends HTMLElement {
         .stack .actual { background: var(--actual-color); }
         details { margin-top: 12px; }
         summary { cursor: pointer; }
-        .table-wrap { overflow-x: auto; margin-top: 6px; }
+        .table-wrap { margin-top: 6px; min-width: 0; max-width: 100%; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { text-align: left; padding: 4px 5px; vertical-align: top; }
-        th[scope="row"] { font-weight: 500; white-space: nowrap; }
-        td:not(:last-child) { white-space: nowrap; }
+        th, td { text-align: left; padding: 4px 5px; vertical-align: top;
+          min-width: 0; overflow-wrap: anywhere; }
+        th[scope="row"] { font-weight: 600; color: var(--primary-text-color); }
         .limited-detail { color: var(--limit-color); }
+        .metric-label { display: none; }
+        /* Compact by default: also works in browsers without container queries. */
+        table, tbody { display: block; }
+        thead { position: absolute; width: 1px; height: 1px; padding: 0;
+          margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 4px 10px; padding: 6px 0; border-bottom: 1px solid var(--divider-color, #8886); }
+        tbody tr:last-child { border-bottom: 0; }
+        tbody th, tbody td { padding: 0; }
+        .daily-date { order: 0; }
+        .daily-comparison { order: 1; text-align: right; font-size: 11px; }
+        .daily-forecast { order: 2; }
+        .daily-actual { order: 3; }
+        .daily-potential { order: 4; }
+        .daily-em { order: 5; }
+        .daily-export { order: 6; }
+        .daily-duration { order: 7; }
+        .compact-hidden { display: none; }
+        .metric-label { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+        .metric-value { display: block; font-variant-numeric: tabular-nums; }
+        .daily-comparison .metric-label { display: none; }
+        @container (min-width: 400px) {
+          tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+          .daily-comparison { grid-column: 2 / -1; }
+        }
+        @container (min-width: 780px) {
+          table { display: table; table-layout: fixed; }
+          thead { display: table-header-group; position: static; width: auto; height: auto;
+            margin: 0; overflow: visible; clip-path: none; white-space: normal; }
+          tbody { display: table-row-group; }
+          tbody tr { display: table-row; padding: 0; }
+          tbody th, tbody td, tbody td.compact-hidden { display: table-cell; padding: 6px 5px; }
+          .metric-label { display: none; }
+          .daily-comparison { text-align: left; font-size: 12px; }
+          thead th:first-child { width: 9%; }
+          thead th:last-child { width: 19%; }
+        }
       </style>
       <ha-card>
         <header><ha-icon icon="mdi:solar-power-variant" aria-hidden="true"></ha-icon><h2 id="title"></h2></header>
@@ -172,11 +216,11 @@ class EmSolarPerformanceCard extends HTMLElement {
           <div id="chart" aria-hidden="true"></div><div class="axis" id="range" aria-hidden="true"></div>
           <p id="performance-note">Measured solar production may be affected by export limits, inverter clipping, curtailment and battery charging constraints.</p>
           <details><summary>Daily values and exclusions</summary><div class="table-wrap">
-            <table aria-label="Daily solar production in kWh"><thead><tr>
-              <th scope="col">Day</th><th scope="col">Forecast</th><th scope="col">Actual</th>
-              <th scope="col">EM curtailed (est.)</th><th scope="col">Export-limit curtailed (est.)</th><th scope="col">Potential (est.)</th>
-              <th scope="col">Near export limit</th><th scope="col">Comparison</th>
-            </tr></thead><tbody id="table"></tbody></table>
+            <table role="table" aria-label="Daily solar production in kWh"><thead role="rowgroup"><tr role="row">
+              <th scope="col" role="columnheader">Day</th><th scope="col" role="columnheader">Forecast</th><th scope="col" role="columnheader">Actual</th>
+              <th scope="col" role="columnheader">EM curtailed (est.)</th><th scope="col" role="columnheader">Export-limit curtailed (est.)</th><th scope="col" role="columnheader">Potential (est.)</th>
+              <th scope="col" role="columnheader">Solar near limit</th><th scope="col" role="columnheader">Comparison</th>
+            </tr></thead><tbody id="table" role="rowgroup"></tbody></table>
           </div></details>
         </section>
       </ha-card>`;
@@ -215,7 +259,7 @@ class EmSolarPerformanceCard extends HTMLElement {
     const timeZone = this._hass.config?.time_zone;
     const locale = this._hass.language || undefined;
     const { days, count, bias, downtimeChecked, exportLimitedDays, exportLimitMinutes,
-      exportLimitChecked, curtailedDays, estimatedDays, estimatedTotal, exportEstimatedDays, exportEstimatedTotal } = compare(lastCompletedDays(Date.now(), timeZone), records);
+      exportLimitChecked, curtailedDays, estimatedDays, estimatedTotal, exportEstimatedDays, exportEstimatedTotal, legacyExportDays } = compare(lastCompletedDays(Date.now(), timeZone), records);
     const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
     const kwh = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
     const dateFormat = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
@@ -229,10 +273,10 @@ class EmSolarPerformanceCard extends HTMLElement {
     set("quality", "Inverter downtime wasn’t monitored on all included days.");
     get("export-warning").hidden = exportLimitedDays === 0;
     get("limited-legend").hidden = exportLimitedDays === 0;
-    set("export-warning-text", "Your system operated near its configured export limit on " + exportLimitedDays + " of " + count +
+    set("export-warning-text", "Solar export was near its configured limit without detected battery discharge on " + exportLimitedDays + " of " + count +
       " included days, for approximately " + durationLabel(exportLimitMinutes) + " in total. Solar production may have been restricted, and the difference may not reflect forecast accuracy.");
     get("export-quality").hidden = !count || exportLimitChecked;
-    set("export-quality", "Export limitation wasn’t monitored for all of the included days.");
+    set("export-quality", "Discharge-filtered export limitation wasn’t monitored for all included days.");
     get("curtail-summary").hidden = curtailedDays === 0;
     get("curtail-legend").hidden = !days.some(day => day.potential !== null && day.curtailedKwh > 0);
     set("curtail-summary", (estimatedDays ? "Estimated EM curtailment: " + valueLabel(estimatedTotal) + " across " + estimatedDays + " of " + curtailedDays + " curtailed days. " :
@@ -241,7 +285,8 @@ class EmSolarPerformanceCard extends HTMLElement {
     get("export-curtail-summary").hidden = exportEstimatedDays === 0;
     get("export-curtail-legend").hidden = !days.some(day => day.potential !== null && day.exportCurtailedKwh > 0);
     set("export-curtail-summary", "Estimated export-limit curtailment: " + valueLabel(exportEstimatedTotal) +
-      " across " + exportEstimatedDays + " monitored days. Based on Solcast shortfalls near the export ceiling with limited battery absorption; may include forecast error. Not a correction to the headline comparison.");
+      " across " + exportEstimatedDays + " monitored days. Based on Solcast shortfalls near the export ceiling; may include forecast error. Not a correction to the headline comparison." +
+      (legacyExportDays ? " Earlier estimates on " + legacyExportDays + " day(s) may include battery discharge." : ""));
     const max = Math.max(1, ...days.flatMap(day => [day.forecast ?? 0, day.potential ?? day.actual ?? 0]));
     const step = 10 ** Math.floor(Math.log10(max));
     const upper = Math.ceil(max / step) * step;
@@ -254,9 +299,12 @@ class EmSolarPerformanceCard extends HTMLElement {
         (day.forecast === null && day.actual === null ? " empty" : "") + (day.potentiallyLimited ? " limited" : "") +
         (day.curtailmentOnly ? " curtailment-only" : "");
       let detail = day.comparable ? "Included" : day.explanation.join(", ");
-      if (day.potentiallyLimited) detail += " · Potential export limitation";
-      const exportDuration = day.exportLimitMinutes === null || (!day.exportLimitChecked && day.exportLimitMinutes === 0) ? "—" :
-        durationLabel(day.exportLimitMinutes) + (day.exportLimitChecked ? "" : " (partial)");
+      if (day.potentiallyLimited) detail += " · Potential solar export limitation";
+      if (day.legacyExportEstimate) detail += " · Earlier estimate may include battery discharge";
+      const exportDuration = day.solarLimitMinutes > 0 ? durationLabel(day.solarLimitMinutes) +
+        (day.solarLimitChecked ? "" : " (partial)") : "—";
+      const rawExportDuration = day.exportLimitMinutes > 0 ? durationLabel(day.exportLimitMinutes) +
+        (day.exportLimitChecked ? "" : " (partial)") : "—";
       const curtailedLabel = day.curtailedKwh !== null ? valueLabel(day.curtailedKwh) + (day.estimateChecked ? " (est.)" : " (partial est.)") :
         day.curtailed ? "Unknown" : day.estimateChecked ? valueLabel(0) : "—";
       const exportCurtailedLabel = day.exportCurtailedKwh !== null ? valueLabel(day.exportCurtailedKwh) +
@@ -288,18 +336,59 @@ class EmSolarPerformanceCard extends HTMLElement {
       group.append(stack);
       group.title = dateLabel(day.date) + " · Forecast " + valueLabel(day.forecast) + " · Actual " + valueLabel(day.actual) +
         " · EM curtailed: " + curtailedLabel + " · Export-limit curtailed: " + exportCurtailedLabel + " · Potential (est., may be partial): " + valueLabel(day.potential) +
-        " · Near export limit: " + exportDuration + " · " + detail;
+        " · Qualifying solar export: " + exportDuration + " · Raw time near export limit: " + rawExportDuration + " · " + detail;
       chartDays.push(group);
       const row = document.createElement("tr");
+      row.setAttribute("role", "row");
       const dayHeader = document.createElement("th");
       dayHeader.scope = "row";
+      dayHeader.setAttribute("role", "rowheader");
+      dayHeader.className = "daily-date";
       dayHeader.textContent = dateLabel(day.date);
       row.append(dayHeader);
-      for (const [index, value] of [valueLabel(day.forecast), valueLabel(day.actual), curtailedLabel, exportCurtailedLabel,
-        valueLabel(day.potential), exportDuration, detail].entries()) {
+      const metrics = [
+        ["Forecast", valueLabel(day.forecast), "daily-forecast"],
+        ["Measured PV", valueLabel(day.actual), "daily-actual"],
+        ["EM curtailed (est.)", curtailedLabel, "daily-em"],
+        ["Export-limit curtailed (est.)", exportCurtailedLabel, "daily-export"],
+        ["Potential (est.)", valueLabel(day.potential), "daily-potential"],
+        ["Solar near limit", exportDuration, "daily-duration"],
+        ["Comparison", detail, "daily-comparison"],
+      ];
+      if (day.forecast === null && day.actual === null) row.classList.add("no-energy");
+      const visibleExtras = {
+        "daily-em": day.curtailedKwh > 0 || day.curtailed,
+        "daily-export": day.exportCurtailedKwh > 0 || (day.potentiallyLimited && day.exportCurtailedKwh === null),
+        "daily-potential": day.potential !== null && (day.curtailedKwh > 0 || day.exportCurtailedKwh > 0),
+        "daily-duration": day.solarLimitMinutes > 0,
+      };
+      for (const [label, value, className] of metrics) {
         const cell = document.createElement("td");
-        cell.textContent = value;
-        if (index >= 5 && day.potentiallyLimited) cell.classList.add("limited-detail");
+        cell.setAttribute("role", "cell");
+        cell.className = className;
+        if (visibleExtras[className] === false ||
+            (day.forecast === null && day.actual === null && ["daily-forecast", "daily-actual"].includes(className))) {
+          cell.classList.add("compact-hidden");
+        }
+        const metricLabel = document.createElement("span");
+        metricLabel.className = "metric-label";
+        metricLabel.setAttribute("aria-hidden", "true");
+        metricLabel.textContent = label;
+        const metricValue = document.createElement("span");
+        metricValue.className = "metric-value";
+        metricValue.textContent = value;
+        if (value.includes(" (partial est.)")) {
+          metricValue.textContent = value.replace(" (partial est.)", "");
+          const qualifier = document.createElement("span");
+          qualifier.className = "metric-value";
+          qualifier.textContent = "(partial est.)";
+          cell.append(metricLabel, metricValue, qualifier);
+        } else {
+          cell.append(metricLabel, metricValue);
+        }
+        if ((className === "daily-duration" || className === "daily-comparison") && day.potentiallyLimited) {
+          cell.classList.add("limited-detail");
+        }
         row.append(cell);
       }
       tableRows.unshift(row);
