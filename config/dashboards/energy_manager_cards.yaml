@@ -508,6 +508,16 @@
     em_name: Node-RED warning
     em_column: 0
     em_order: 13
+- type: custom:em-forecast-card
+  entity: sensor.energy_manager_plan
+  title: 🔮 Future Decisions
+  rows: 10
+  view_layout:
+    em_id: em-event-mini-card
+    em_width: 12
+    em_name: Events Card Mini
+    em_column: 0
+    em_order: 15
 - type: markdown
   entity_id:
   - sensor.energy_manager_plan
