@@ -480,6 +480,18 @@
     em_column: 0
     em_order: 12
     em_required: true
+- type: entities
+  entities:
+  - entity: input_boolean.bad_weather_ignore_storm
+    name: Ignore storm forecast
+    icon: mdi:weather-lightning-rainy
+  view_layout:
+    em_id: bad-weather-ignore-storm
+    em_width: 8
+    em_name: Ignore Storm Forecast toggle
+    em_column: 0
+    em_order: 13
+    em_hidden: true
 - type: conditional
   conditions:
   - entity: input_text.nodered_last_error
