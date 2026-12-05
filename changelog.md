@@ -25,6 +25,7 @@
   * BOM Rain Radar
   * Power Boost
   * Load Scheduler
+  * Bad Weather Mode (shown only while Bad Weather Mode is on, with the forecast values behind it)
 * Marketplace Config-template-card, used for Energy Consumption Card on dashboard
 * Support for custom Marketplace repositories
 * Two new entities to track system purchase cost
