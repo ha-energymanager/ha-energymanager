@@ -31,6 +31,7 @@
 * Extra entity to track second purchase date
 * Net_monthly cost and profit entities
 * Additional battery support, for second inverter with a battery connected
+* Option to ignore the forecast storm flag for Bad Weather Mode (hidden Overview card "Ignore Storm Forecast toggle", off by default; takes effect once supported by the backend)
 #### Changed
 * Removed Goodwe firmware update from being queried as it is not consistently supported over model type
 * Moved Update Available markdown card to be directly under Update Result entity card
