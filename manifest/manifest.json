@@ -979,7 +979,8 @@
     {
       "repository": "RomRider/apexcharts-card",
       "type": "plugin",
-      "action": "remove"
+      "action": "remove",
+      "local_path": "www/community/apexcharts-card"
     },
     {
       "repository": "Roving-Ronin/EMS-Events-Card",
