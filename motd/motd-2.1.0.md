@@ -2,8 +2,6 @@
 
 Welcome to Energy Manager v2.1.0
 
-**This version is not yet released. Use at your own risk.**
-
 ## Flexible Load Scheduler
 
 Automatically schedule household appliances such as pool pumps, washing machines, dryers and dishwashers to make the best use of available solar energy, battery storage and cheaper electricity rates.
@@ -11,6 +9,8 @@ Automatically schedule household appliances such as pool pumps, washing machines
 Set your preferred operating hours, energy source and scheduling flexibility, and Energy Manager will recommend the most suitable time to run. Create recurring schedules, save up to 20 favourite workloads for quick reuse, and automatically adjust scheduled loads as energy forecasts change.
 
 All designed to maximise solar self-consumption, reduce electricity costs and provide greater control over when your appliances run.
+
+A short walkthrough video can be found [here](https://youtu.be/p9B2bwCIelc).
 
 ## FoxESS Support
 
@@ -22,6 +22,8 @@ The customisable PV Dashboard framework has been updated. Tabs now replace profi
 
 Optimisations have also been made to reduce the resource requirements of the customisable dashboard.
 
+A short video on the new customisations can be found [here](https://youtu.be/9WiZlRETr3o).
+
 ## New PV Dashboard cards
 
 The following new cards are available to be enabled on the PV Dashboard (hidden by default):
@@ -32,6 +34,8 @@ The following new cards are available to be enabled on the PV Dashboard (hidden 
 * Solar Headroom - allows you to quickly add a load's details (kw, run time) and it will provide you with the suggested best time to run that load
 * Solar Performance - displays a history of your solcast forecast vs your actual generation, to help you confirm whether your Solcast estimates are accurate or not, allowing you to go and fine-tune your settings if required
 * BOM Rain Radar - near live BOM weather radar
+
+You can view a walkthrough of the new dashboard cards [here](https://youtu.be/zz915KOWWhU).
 
 ## Energy Plan update
 
