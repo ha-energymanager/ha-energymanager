@@ -1,7 +1,7 @@
 # Changelog
 
 <details open>
-<summary><strong>2.1.0 - 2026-12-xx</strong></summary>
+<summary><strong>2.1.0 - 2026-12-05</strong></summary>
 
 ### Added
 * Flexible Load Scheduler
