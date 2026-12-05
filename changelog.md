@@ -35,7 +35,8 @@
 * Removed Goodwe firmware update from being queried as it is not consistently supported over model type
 * Moved Update Available markdown card to be directly under Update Result entity card
 * Removed additional battery discharge card for PV Dashboard; not required
-* ApexCharts no longer installed through Marketplace, but manually. To be replaced in an upcoming EM release.
+* ApexCharts no longer installed through Marketplace, but manually.
+* Downgraded ApexCharts to 2.1.2 to meet licensing requirements (2.1.2 is MIT Licensed)
 #### Fixed
 * Added sensor.energy_manager_changelog to recorder exclusion
 * AlphaESS script update
