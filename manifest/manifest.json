@@ -271,7 +271,7 @@
       "description": "ApexCharts Card v2.2.4",
       "backup_current": false,
       "new_in_version": "2.1.0"
-    }  
+    },
     "www/cards/em-battery-bar-card.js": {
       "action": "replace",
       "description": "Energy Level Bar Card",
