@@ -266,6 +266,12 @@
       "backup_current": true,
       "new_in_version": "2.0.0"
     },
+    "www/cards/apexcharts-card.js": {
+      "action": "replace",
+      "description": "ApexCharts Card v2.2.4",
+      "backup_current": false,
+      "new_in_version": "2.1.0"
+    }  
     "www/cards/em-battery-bar-card.js": {
       "action": "replace",
       "description": "Energy Level Bar Card",
@@ -757,6 +763,11 @@
     "new_in_version": "2.0.0"
     },
     {
+    "url": "/local/cards/apexcharts-card.js",
+    "type": "module",
+    "new_in_version": "2.1.0"
+    },
+    {
     "url": "/local/cards/em-battery-bar-card.js",
     "action": "module",
     "new_in_version": "2.1.0"
@@ -968,8 +979,7 @@
     {
       "repository": "RomRider/apexcharts-card",
       "type": "plugin",
-      "action": "install",
-      "version": "latest"
+      "action": "remove"
     },
     {
       "repository": "Roving-Ronin/EMS-Events-Card",
