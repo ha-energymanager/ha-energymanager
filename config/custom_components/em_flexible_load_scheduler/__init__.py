@@ -131,7 +131,6 @@ def read_clock(value):
 def local_timestamp(day, value, zone):
     minutes = read_clock(value)
     naive = datetime.combine(day, clock_time(minutes // 60, minutes % 60))
-    # The round trip detects a local time skipped by a daylight-saving change.
     stamp = naive.replace(tzinfo=zone).timestamp()
     return stamp if datetime.fromtimestamp(stamp, zone).replace(tzinfo=None) == naive else None
 
@@ -180,7 +179,7 @@ async def async_setup(hass, config):
     scheduler = Scheduler(hass, config[DOMAIN])
     await scheduler.restore()
     hass.data[DOMAIN] = scheduler
-    for command in (ws_subscribe, ws_approve, ws_cancel, ws_cancel_repeat, ws_retry_stop, ws_unskip, ws_clear_cancelled, ws_clear_completed, ws_clear_skipped, ws_edit, ws_edit_preview,
+    for command in (ws_subscribe, ws_approve, ws_cancel, ws_cancel_repeat, ws_retry_stop, ws_unskip, ws_clear_cancelled, ws_clear_completed, ws_clear_skipped, ws_edit, ws_edit_preview, ws_edit_repeat,
                     ws_save_favourite, ws_update_favourite, ws_delete_favourite,
                     ws_upcoming_get, ws_upcoming_save, ws_upcoming_subscribe):
         websocket_api.async_register_command(hass, command)
@@ -333,6 +332,19 @@ async def ws_edit_preview(hass, connection, msg):
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/edit_repeat",
+    vol.Required("job"): APPROVAL,
+    vol.Required("original"): APPROVAL,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+@handle_scheduler_errors
+async def ws_edit_repeat(hass, connection, msg):
+    await hass.data[DOMAIN].edit_repeat(msg["job"], msg["original"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/save_favourite",
     vol.Required("name"): FAVOURITE_NAME,
     vol.Required("settings"): FAVOURITE_SETTINGS,
@@ -480,6 +492,7 @@ class Scheduler:
             "automation_exclusions": AUTOMATION_EXCLUSIONS,
             "supports_edit": True,
             "supports_edit_preview": True,
+            "supports_edit_repeat": True,
             "supports_clear_completed": True,
             "supports_clear_skipped": True,
             "supports_cancel_running": True,
@@ -513,7 +526,7 @@ class Scheduler:
             del jobs[job["id"]]
         saved = {"jobs": list(jobs.values()), "repeats": list(repeats.values())}
         await self.store.async_save(saved)
-        # Home Assistant's Store logs some write errors instead of raising them.
+
         if await self.store.async_load() != saved:
             raise SchedulerStorageError("Could not verify the saved load schedule. Please try again.")
         self.jobs = jobs
@@ -1061,6 +1074,39 @@ class Scheduler:
             await self.commit(jobs)
             return removed
 
+    async def edit_repeat(self, item, original):
+        """Update a recurring rule without changing any materialized occurrence."""
+        async with self.lock:
+            entry = self.repeats.get(item["id"])
+            if entry is None:
+                raise SchedulerValidationError("This repeated schedule is no longer active.")
+            if entry["approval"] != original:
+                raise SchedulerValidationError("This repeated schedule changed. Cancel the edit and open it again.")
+            if "repeat" not in item or any(key in item for key in (
+                    "search", "start", "deadline", "earliest", "not_before", "daily_not_before", "daily_finish_by")):
+                raise SchedulerValidationError("Choose a valid repeated schedule.")
+            self.validate_load(item)
+            now = time()
+
+            validated = {}
+            self.add_repeat(validated, item, now)
+            if item == entry["approval"]:
+                return
+            today = datetime.fromtimestamp(now, self.schedule_zone()).date().isoformat()
+            repeats = deepcopy(self.repeats)
+            replacement = repeats[item["id"]]
+            replacement["approval"] = deepcopy(item)
+
+            replacement["last_date"] = max(today, entry.get("last_date") or today)
+            replacement.pop("first_run_notice", None)
+            replacement.pop("first_run_date", None)
+            await self.commit(deepcopy(self.jobs), repeats)
+
+            self.repeat_predictions.pop(item["id"], None)
+            self.publish_snapshot()
+            self.request_repeat_predictions()
+            self.wake.set()
+
     async def cancel_repeat(self, repeat_id):
         async with self.lock:
             if repeat_id not in self.repeats:
@@ -1120,7 +1166,7 @@ class Scheduler:
             latest = deadline - duration if deadline is not None else None
             valid = latest is not None and earliest is not None and earliest <= latest
             entry["last_date"] = day_key
-            # Approving after today's latest start takes effect on the next selected day.
+
             if valid and day_key == entry["approved_on"] and latest < entry["created"]:
                 continue
 
