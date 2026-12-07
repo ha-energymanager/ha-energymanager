@@ -1883,7 +1883,11 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
           const dateLabel = dateFormat.format(Date.parse(prediction.date + "T00:00:00Z"));
           const relative = prediction.date === shiftDate(today, 1) ? "Tomorrow · " : prediction.date === today ? "Today · " : "";
           when.textContent = relative + dateLabel;
-          if (prediction.status === "predicted" && prediction.start != null && prediction.end != null) {
+          if (
+            ["predicted", "provisional"].includes(prediction.status) &&
+            prediction.start != null &&
+            prediction.end != null
+          ) {
             const start = prediction.start * 1000;
             const end = prediction.end * 1000;
             const startDay = localDateTime(start, timeZone).slice(0, 10);
@@ -1891,7 +1895,9 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
             when.textContent += " · " + clock.format(start) + "–" +
               (endDay !== startDay ? dateFormat.format(Date.parse(endDay + "T00:00:00Z")) + " " : "") + clock.format(end);
             heading.textContent = "Next suggested run";
-            note.textContent = "Indicative forecast — re-evaluated before starting.";
+            note.textContent = prediction.status === "provisional"
+              ? "Must run — provisional time, re-evaluated before starting."
+              : "Indicative forecast — re-evaluated before starting.";
           } else {
             note.textContent = ({
               outside_forecast: "Outside available forecast — time not yet determined.",
