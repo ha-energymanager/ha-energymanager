@@ -1420,7 +1420,30 @@ def update_lovelace_resources(manifest):
         return False
 
     try:
+        from urllib.parse import unquote, urlsplit
         from marketplace_manager import HAWebSocket
+
+        def resource_filename(url):
+            if not isinstance(url, str) or not url:
+                return None
+            try:
+                return unquote(urlsplit(url).path.rsplit('/', 1)[-1]) or None
+            except ValueError:
+                return None
+
+        managed = {}
+        for resource in resources_config:
+            if not isinstance(resource, dict):
+                raise RuntimeError(f'Invalid Lovelace resource: {resource!r}')
+            url = resource.get('url')
+            filename = resource_filename(url)
+            if not filename:
+                raise RuntimeError(f'Invalid Lovelace resource URL: {url!r}')
+            if filename in managed:
+                raise RuntimeError(
+                    f'Duplicate Lovelace filename in manifest: {filename}'
+                )
+            managed[filename] = resource
 
         with HAWebSocket() as ws:
             existing_resources = ws.call('lovelace/resources/list')
@@ -1430,61 +1453,81 @@ def update_lovelace_resources(manifest):
                     'Unexpected Lovelace resource registry response'
                 )
 
-            existing_by_url = {
-                item['url']: item
-                for item in existing_resources
-                if isinstance(item, dict) and item.get('url')
-            }
+            existing_by_filename = {filename: [] for filename in managed}
+            for item in existing_resources:
+                if not isinstance(item, dict):
+                    continue
+                filename = resource_filename(item.get('url'))
+                if filename in existing_by_filename:
+                    if not item.get('id'):
+                        raise RuntimeError(
+                            f'Managed Lovelace resource has no ID: {item!r}'
+                        )
+                    existing_by_filename[filename].append(item)
 
             added = 0
             updated = 0
+            removed = 0
             unchanged = 0
 
-            for resource in resources_config:
-                if not isinstance(resource, dict) or not resource.get('url'):
-                    raise RuntimeError(
-                        f'Invalid Lovelace resource: {resource!r}'
-                    )
-
+            for filename, resource in managed.items():
                 url = resource['url']
                 resource_type = resource.get('type', 'module')
-                existing = existing_by_url.get(url)
-                
+                matches = existing_by_filename[filename]
+
                 if resource.get('action') == 'remove':
-                    if existing:
+                    for item in matches:
                         ws.call(
                             'lovelace/resources/delete',
-                            resource_id=existing['id']
+                            resource_id=item['id'],
                         )
-                        print(f"Removed Lovelace resource: {url}")
+                        print(f"Removed obsolete Lovelace resource: {item['url']}")
+                        removed += 1
                     continue
 
+                exact = [item for item in matches if item['url'] == url]
+                existing = next(
+                    (item for item in exact if item.get('type') == resource_type),
+                    exact[0] if exact else None,
+                )
+
                 if existing is None:
-                    created = ws.call(
+                    ws.call(
                         'lovelace/resources/create',
                         url=url,
                         res_type=resource_type,
                     )
-                    existing_by_url[url] = created
                     print(f"Added Lovelace resource: {url}")
                     added += 1
-
                 elif existing.get('type') != resource_type:
                     ws.call(
                         'lovelace/resources/update',
                         resource_id=existing['id'],
+                        url=url,
                         res_type=resource_type,
                     )
                     print(f"Updated Lovelace resource: {url}")
                     updated += 1
-
                 else:
                     print(f"Lovelace resource already correct: {url}")
                     unchanged += 1
 
+                for item in matches:
+                    if existing is not None and item['id'] == existing['id']:
+                        continue
+                    ws.call(
+                        'lovelace/resources/delete',
+                        resource_id=item['id'],
+                    )
+                    print(
+                        f"Removed redundant Lovelace resource: {item['url']} "
+                        f"(retaining {url})"
+                    )
+                    removed += 1
+
         print(
             f"✅ Lovelace resources reconciled: "
-            f"{added} added, {updated} updated, "
+            f"{added} added, {updated} updated, {removed} removed, "
             f"{unchanged} already correct"
         )
         return True
@@ -1808,15 +1851,6 @@ try:
     if not entities_success:
         update_failures.append("Entity configuration update failed")
 
-    print("Processing Lovelace resource updates...")
-    update_dashboard_status("Processing Lovelace resource updates...", "info")
-    lovelace_success = update_lovelace_resources(dict(manifest, lovelace_resources=[
-        resource for resource in manifest.get('lovelace_resources', [])
-        ]))
-    success &= lovelace_success
-    if not lovelace_success:
-        update_failures.append("Lovelace resource update failed")
-    
     update_flows = ('nodered_flows' in manifest and True)
     if update_flows:
         flows_info = manifest['nodered_flows']
@@ -1973,6 +2007,14 @@ try:
             )
             success = False
             update_failures.append(f"Marketplace dependencies: {e}")
+
+    if success:
+        print("Processing Lovelace resource updates...")
+        update_dashboard_status("Processing Lovelace resource updates...", "info")
+        lovelace_success = update_lovelace_resources(manifest)
+        success &= lovelace_success
+        if not lovelace_success:
+            update_failures.append("Lovelace resource update failed")
 
     if success:
         update_dashboard_status(
