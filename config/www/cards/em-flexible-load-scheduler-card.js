@@ -772,6 +772,15 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
           color: var(--planner-text); font-size: 13px; font-weight: 600; line-height: 1.4;
           overflow-wrap: anywhere;
         }
+        .must-run-info {
+          grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 6px;
+          padding: 8px 10px; margin-top: 5px;
+          border: 1px solid var(--planner-grid); border-inline-start-width: 3px; border-radius: 6px;
+          background: color-mix(in srgb, var(--planner-grid) 10%, var(--planner-card-bg));
+          color: var(--planner-text); font-size: 13px; font-weight: 400; line-height: 1.4;
+          overflow-wrap: anywhere;
+        }
+        .must-run-info ha-icon { color: var(--planner-grid); --mdc-icon-size: 18px; flex: 0 0 auto; }
         .recommendation[data-source="unplaced"] .detail { grid-column: span 2; }
         #totals { margin-top: 10px; font-size: 13px; }
         #effects { margin-top: 5px; }
@@ -1914,8 +1923,13 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
         next.append(heading, when, note);
         if (prediction?.warning) {
           const warning = document.createElement("div");
-          warning.className = "must-run-warning";
-          warning.textContent = "⚠ " + prediction.warning;
+          warning.className = "must-run-info";
+          const infoIcon = document.createElement("ha-icon");
+          infoIcon.setAttribute("icon", "mdi:information-outline");
+          infoIcon.setAttribute("aria-hidden", "true");
+          const infoText = document.createElement("span");
+          infoText.textContent = prediction.warning;
+          warning.append(infoIcon, infoText);
           next.append(warning);
         }
         item.append(next);
