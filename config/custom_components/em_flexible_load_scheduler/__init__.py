@@ -1353,10 +1353,9 @@ class Scheduler:
                             "start": fallback,
                             "verified": False,
                             "indicative": True,
-                            "warning": assessment["warning"] or (
-                                "Must run — provisional time selected. "
-                                "Energy availability will be re-evaluated "
-                                "before starting."
+                            "warning": (
+                                "Must run — the preferred energy source may not fully support this workload. "
+                                "Additional battery or grid energy may be required."
                             ),
                         }
                         break
