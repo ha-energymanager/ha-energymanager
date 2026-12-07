@@ -964,7 +964,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
             <strong>Update favourite</strong> to save permanent changes. <strong>Duplicate</strong> creates a draft for a new favourite.
             A completed run can be loaded again using <strong>Use again</strong>.</p>
           <p>Under <strong>Load schedules</strong>, use <strong>Edit</strong> or <strong>Edit today</strong> to preview changes
-            before saving. Use <strong>Cancel run</strong> to end a running load. If no end automation is configured, stop the appliance manually. <strong>Clear completed runs</strong> removes finished entries from <strong>Recent load runs</strong>. <strong>Clear skipped runs</strong> removes skipped runs that can no longer be restored.</p>
+            before saving. <strong>Edit repeat</strong> changes the recurring schedule from tomorrow without changing existing individual runs. Use <strong>Cancel run</strong> to end a running load. If no end automation is configured, stop the appliance manually. <strong>Clear completed runs</strong> removes finished entries from <strong>Recent load runs</strong>. <strong>Clear skipped runs</strong> removes skipped runs that can no longer be restored.</p>
         </details>
       </ha-card>`;
     this._get("add").addEventListener("click", () => this._addLoad());
@@ -1030,7 +1030,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
 
   _get(id) { return this.shadowRoot.getElementById(id); }
 
-  _addLoad(job = null, favourite = null) {
+  _addLoad(job = null, favourite = null, repeatEntry = null) {
     const row = this._get("editor").content.firstElementChild.cloneNode(true);
     row.dataset.id = String(this._nextId++);
     const input = field => row.querySelector(`[data-field="${field}"]`);
@@ -1080,7 +1080,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     row.addEventListener("change", refreshScheduleFields);
     row.querySelector(".save-favourite").addEventListener("click", () => this._saveFavourite(row, false));
     row.querySelector(".update-favourite").addEventListener("click", () => this._saveFavourite(row, true));
-    row.querySelector(".remove").hidden = Boolean(job);
+    row.querySelector(".remove").hidden = Boolean(job || repeatEntry);
     row.querySelector(".remove").addEventListener("click", () => {
       row.remove();
       this._get("add").focus();
@@ -1125,6 +1125,13 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       }
       row.favouriteId = favourite.id ?? null;
       row.querySelector(".favourite-name").value = favourite.name ?? "";
+    }
+    if (repeatEntry) {
+      input("enabled").checked = true;
+      input("enabled").closest("label").hidden = true;
+      input("cadence").value = "repeated";
+      input("cadence").closest("label").hidden = true;
+      this._editing = { row, repeatEntry };
     }
     updateScheduleFields();
     this._get("editors").append(row);
@@ -1287,6 +1294,24 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     }
   }
 
+  _editRepeat(entry) {
+    if (this._editing || this._saving || this._favouriteSaving) return;
+    const item = entry.approval;
+    const rule = item.repeat;
+    const settings = {
+      name: item.name, power: item.power, minutes: item.duration / 60,
+      deadline: rule.finish_by, not_before: rule.not_before ?? "",
+      source: item.source, enabled: true, timing: item.timing, policy: item.policy,
+      cadence: "repeated", search_days: 3, weekdays: [...rule.days],
+      start_automation: item.start_automation, stop_automation: item.stop_automation,
+    };
+    for (const row of this._get("editors").children) row.hidden = true;
+    this._get("add").hidden = true;
+    this._actionStatus("Editing " + item.name + " recurring schedule. Changes apply from tomorrow; existing individual runs are unchanged.");
+    const row = this._addLoad(null, { name: item.name, settings }, entry);
+    row.scrollIntoView({ block: "nearest" });
+  }
+
   _editRun(job) {
     if (this._editing || this._saving) return;
     for (const row of this._get("editors").children) row.hidden = true;
@@ -1442,13 +1467,13 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     this._approval = null;
     this._get("cancel-edit").hidden = !this._editing;
     this._get("cancel-edit").disabled = Boolean(this._saving);
-    this._get("edit-impact").hidden = !this._editing;
+    this._get("edit-impact").hidden = !this._editing || Boolean(this._editing.repeatEntry);
     if (this._editing) {
       const now = Date.now();
       this._get("status").hidden = true;
       this._get("schedule").hidden = true;
       this._renderApproval(this._readLoads(this._hass.config?.time_zone || undefined, now, now), { jobs: [] }, null, now);
-      this._renderEditPreview(now);
+      if (!this._editing.repeatEntry) this._renderEditPreview(now);
       return;
     }
     const now = Date.now();
@@ -1684,6 +1709,16 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     if (!this._hass?.user?.is_admin) issues.push("Only a Home Assistant administrator can schedule loads.");
 
     const edit = this._editing?.job;
+    const repeatEdit = this._editing?.repeatEntry;
+    if (repeatEdit) {
+      if (!backend?.supports_edit_repeat) issues.push("Update and restart the Home Assistant scheduler to edit repeated schedules.");
+      const current = backend?.repeats?.find(entry => entry.id === repeatEdit.id);
+      if (!current) issues.push("This repeated schedule is no longer active.");
+      else if (JSON.stringify(current.approval) !== JSON.stringify(repeatEdit.approval)) {
+        issues.push("This repeated schedule changed. Cancel the edit and open it again.");
+      }
+      if (enabled.length !== 1 || !enabled[0].repeat) issues.push("Choose a repeated schedule.");
+    }
     if (edit && !backend?.jobs?.some(job => job.id === edit.id && ["scheduled", "delayed"].includes(job.status))) {
       issues.push("This run is no longer scheduled or delayed.");
     }
@@ -1748,9 +1783,9 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     if (jobs.length > 12) issues.push("You can schedule up to 12 loads at a time.");
     if (!issues.length) this._approval = jobs;
     this._get("approve").disabled = Boolean(issues.length) || Boolean(this._saving);
-    this._get("approve").textContent = edit ? "Save changes" : enabled.some(row => row.repeat) ? "Save schedule" :
+    this._get("approve").textContent = repeatEdit || edit ? "Save changes" : enabled.some(row => row.repeat) ? "Save schedule" :
       enabled.length === 1 ? "Schedule load" : "Schedule " + enabled.length + " loads";
-    this._get("approval-note").textContent = issues.join(" ") || (edit ? "" :
+    this._get("approval-note").textContent = issues.join(" ") || (repeatEdit ? "Changes apply from tomorrow. Existing individual runs are unchanged." : edit ? "" :
       enabled.some(row => row.policy === "must") ?
       "Must run prefers your selected power source, but may use battery or grid power if necessary. A Flexible run can move with the forecast." :
       "Home Assistant will run this schedule when the dashboard is closed.");
@@ -1772,7 +1807,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     }
     const drafts = this._approval.map(({ rowId, data }) => {
       const row = this._get("editors").querySelector(`[data-id="${rowId}"]`);
-      if (this._editing) return { row, data: { ...data, id: this._editing.job.id } };
+      if (this._editing) return { row, data: { ...data, id: (this._editing.repeatEntry ?? this._editing.job).id } };
       const signature = JSON.stringify(data);
       if (row.approval?.signature !== signature) row.approval = { signature, id: approvalId() };
       return { row, data: { ...data, id: row.approval.id } };
@@ -1781,6 +1816,12 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     this._actionStatus("Saving the schedule…");
     this._render();
     try {
+      if (this._editing?.repeatEntry) {
+        await this._hass.callWS({ type: schedulerDomain + "/edit_repeat", job: drafts[0].data,
+          original: this._editing.repeatEntry.approval });
+        this._endEdit("Repeated schedule updated. Changes apply from tomorrow.");
+        return;
+      }
       if (this._editing) {
         await this._hass.callWS({ type: schedulerDomain + "/edit", job: drafts[0].data, review });
         this._endEdit("Run updated.");
@@ -1873,7 +1914,21 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       }
       item.append(summary);
       if (admin) {
-        item.append(this._runButton("Cancel repeat", "cancel_repeat", entry, "Repeated schedule cancelled.", entry.approval.name));
+        const actions = document.createElement("div");
+        actions.className = "run-actions";
+        if (this._backend.supports_edit_repeat) {
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.textContent = "Edit repeat";
+          edit.setAttribute("aria-label", "Edit repeat " + entry.approval.name);
+          edit.disabled = Boolean(this._editing || this._saving || this._favouriteSaving);
+          edit.addEventListener("click", () => this._editRepeat(entry));
+          actions.append(edit);
+        }
+        const cancel = this._runButton("Cancel repeat", "cancel_repeat", entry, "Repeated schedule cancelled.", entry.approval.name);
+        cancel.disabled = Boolean(this._editing || this._saving);
+        actions.append(cancel);
+        item.append(actions);
       }
       if (this._backend?.supports_repeat_predictions) {
         const prediction = entry.next_run;
