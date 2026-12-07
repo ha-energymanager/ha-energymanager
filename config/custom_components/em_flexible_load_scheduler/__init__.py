@@ -1317,16 +1317,68 @@ class Scheduler:
             for job in candidates:
                 plan = plans.get(job["id"])
                 if not plan:
-                    continue
+                    if not must_run(job):
+                        continue
+                
+                    latest = job["deadline"] - job["duration"]
+                    earliest = max(now, job["earliest"])
+                
+                    fallback_starts = {latest, ceil(earliest / 60) * 60}
+                
+                    for other in reserved:
+                        fallback_starts.update((
+                            other["start"] - job["duration"],
+                            other["end"],
+                        ))
+                
+                    for fallback in sorted(fallback_starts, reverse=True):
+                        if not earliest <= fallback <= latest:
+                            continue
+                
+                        window = dict(
+                            job,
+                            start=fallback,
+                            end=fallback + job["duration"],
+                        )
+                
+                        if overlaps(window, reserved):
+                            continue
+                
+                        assessment = assess_must_window(
+                            intervals, window, reserved, capacity,
+                            *efficiencies,
+                        )
+                
+                        plan = {
+                            "start": fallback,
+                            "verified": False,
+                            "indicative": True,
+                            "warning": assessment["warning"] or (
+                                "Must run — provisional time selected. "
+                                "Energy availability will be re-evaluated "
+                                "before starting."
+                            ),
+                        }
+                        break
+                
+                    if not plan:
+                        continue
                 start = plan["start"]
                 end = start + job["duration"]
-                if not plan["verified"] or end > horizon:
+                if not must_run(job) and (
+                    not plan["verified"] or end > horizon
+                ):
                     continue
                 reserved.append(dict(job, start=start, end=end, reserved=True))
                 prediction = predictions[job["repeat_id"]]
                 if prediction["date"] == job["run_date"]:
-                    prediction.update(status="predicted", start=start, end=end,
-                                      indicative=True, warning=plan.get("warning", ""))
+                    prediction.update(
+                        status="predicted" if plan["verified"] else "provisional",
+                        start=start,
+                        end=end,
+                        indicative=True,
+                        warning=plan.get("warning", ""),
+                    )
         return predictions
 
     def dispatch(self, job_id, phase):
