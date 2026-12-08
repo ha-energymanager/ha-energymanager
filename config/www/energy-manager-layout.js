@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// License: https://polyformproject.org/licenses/noncommercial/1.0.0
+
 /* Energy Manager Layout Manager v9.3.0 — per-device columns and card positions */
 (() => {
   const TAG = 'energy-manager-layout';
