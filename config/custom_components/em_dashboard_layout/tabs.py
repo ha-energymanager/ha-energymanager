@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# License: https://polyformproject.org/licenses/noncommercial/1.0.0
+
 """Per-user tab storage for Energy Manager layouts (schema v1)."""
 from __future__ import annotations
 
