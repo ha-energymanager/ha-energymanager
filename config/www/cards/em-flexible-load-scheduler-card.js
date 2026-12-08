@@ -2042,8 +2042,23 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       summary.append(title, time, note);
       if (job.source_warning && !["cancelled", "skipped"].includes(job.status) && !job.cancel_requested) {
         const warning = document.createElement("div");
-        warning.className = "must-run-warning";
-        warning.textContent = "⚠ " + job.source_warning;
+        const advisory = !["failed", "stop_failed"].includes(job.status) && !job.start_failed && (
+          job.source_warning.startsWith("Must run — the preferred energy source") ||
+          job.source_warning.startsWith("Must run — power source preference overridden.") ||
+          job.source_warning.startsWith("Must run — the forecast does not cover the entire run.")
+        );
+        if (advisory) {
+          warning.className = "must-run-info";
+          const infoIcon = document.createElement("ha-icon");
+          infoIcon.setAttribute("icon", "mdi:information-outline");
+          infoIcon.setAttribute("aria-hidden", "true");
+          const infoText = document.createElement("span");
+          infoText.textContent = job.source_warning;
+          warning.append(infoIcon, infoText);
+        } else {
+          warning.className = "must-run-warning";
+          warning.textContent = "⚠ " + job.source_warning;
+        }
         summary.append(warning);
       }
       if (job.status === "cancelled" && job.cancel_requested && !job.stop_automation) {
