@@ -516,11 +516,31 @@ def _reload_bom(entry):
 def _wait_for_bom_home():
     for _ in range(15):
         owner = _bom_home_entry(entries('bureau_of_meteorology'))
-        if owner:
+        if owner and owner.get('state', 'loaded') == 'loaded':
             return owner
         time.sleep(2)
     return None
 
+def _bom_uses_place_search():
+    manifest = Path('/config/custom_components/bureau_of_meteorology/manifest.json')
+    return manifest.is_file() and json.loads(manifest.read_text())['version'].split('.')[0] == '2'
+
+
+def _start_bom_setup(flow, latitude, longitude):
+    search = _option_fields(flow).get('place_search')
+    if search is None:
+        return _bom_step(flow, 'user', {'latitude': latitude, 'longitude': longitude})
+
+    location = search.get('default')
+    if not isinstance(location, str) or not location.strip():
+        raise RuntimeError('Set up BOM in Home Assistant and select your suburb. '
+                           'Use home as the weather entity name.')
+    flow = _bom_step(flow, 'user', {'place_search': location.strip()})
+    choices = _all_form_choices(flow, 'place_id')
+    if len(choices) != 1:
+        raise RuntimeError('BOM returned multiple places. Set up BOM in Home Assistant '
+                           'and select the correct suburb. Use home as the weather entity name.')
+    return _bom_step(flow, 'place', {'place_id': choices[0]})
 
 def _create_bom_at(latitude, longitude, fresh_install=False):
     domain = 'bureau_of_meteorology'
@@ -531,10 +551,7 @@ def _create_bom_at(latitude, longitude, fresh_install=False):
         raise RuntimeError('BOM coordinates are outside Australia; configure the Home Assistant location')
     log(f'Configuring BOM at coordinates: {latitude}, {longitude}')
     flow = start_flow(domain)
-    flow = _bom_step(flow, 'user', {
-        'latitude': latitude,
-        'longitude': longitude,
-    })
+    flow = _start_bom_setup(flow, latitude, longitude)
     flow = _bom_step(flow, 'weather_name', {'weather_name': 'home'})
     flow = _bom_step(flow, 'sensors_create', {
         'observations_create': True,
@@ -577,6 +594,9 @@ def configure_bom(repair=False):
     existing = entries(domain)
     owner = _bom_home_entry(existing)
     if owner:
+        if _bom_uses_place_search() and not _wait_for_bom_home():
+            raise RuntimeError('BOM weather.home is registered but the integration '
+                               'has not loaded. Check the BOM entry in Home Assistant.')
         log(f"BOM weather.home verified in {owner['entry_id']}; "
             f"preserving {len(existing)} existing BOM configuration(s)")
         return
@@ -606,6 +626,10 @@ def configure_bom(repair=False):
         if _wait_for_bom_home():
             log('BOM weather.home recovered by reloading existing entry')
             return
+            
+    if _bom_uses_place_search():
+        raise RuntimeError('Existing BOM v2 entry could not be loaded as weather.home. '
+                           'Check its location under Configure in Home Assistant.')
 
     coords = [_bom_entry_coordinates(entry) for entry in existing]
     latitude, longitude = coords[0]
