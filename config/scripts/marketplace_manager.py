@@ -414,11 +414,36 @@ def _patch_bom_alpha_migration():
         b'hass.config_entries.async_update_entry(config_entry, version=3)',
     )
     compile(patched, str(source), 'exec')
-    with tempfile.NamedTemporaryFile(dir=component, delete=False) as handle:
-        temporary = Path(handle.name)
+    source_stat = source.stat()
+    try:
+        with tempfile.NamedTemporaryFile(dir=component, delete=False) as handle:
+            temporary = Path(handle.name)
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            ['sudo', '-n', sys.executable, '-I', '-c',
+             "import sys; sys.path.insert(0, '/config/scripts'); "
+             "from marketplace_manager import _patch_bom_alpha_migration; "
+             "_patch_bom_alpha_migration()"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                'Unable to apply the BOM migration fix via the SSH add-on: '
+                + (result.stderr.strip() or result.stdout.strip() or str(result.returncode))
+            )
+        if result.stdout:
+            print(result.stdout, end='', flush=True)
+        return True
     try:
         temporary.write_bytes(patched)
-        temporary.chmod(source.stat().st_mode & 0o777)
+        if os.geteuid() == 0:
+            os.chown(temporary, source_stat.st_uid, source_stat.st_gid)
+        temporary.chmod(source_stat.st_mode & 0o777)
         os.replace(temporary, source)
     finally:
         temporary.unlink(missing_ok=True)
