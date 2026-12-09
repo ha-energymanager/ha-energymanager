@@ -11,6 +11,7 @@ import secrets
 import shutil
 import socket
 import struct
+import tempfile
 import time
 import urllib.request
 
@@ -369,6 +370,41 @@ def ensure_marketplace_github(ws, interactive=False):
         'confirm the authenticated connection.'
     )
 
+def _patch_bom_alpha_migration():
+    component = Path('/config/custom_components/bureau_of_meteorology')
+    manifest = json.loads((component / 'manifest.json').read_text())
+    if manifest.get('version') != '2.0.0-alpha.1':
+        raise RuntimeError('Unexpected local BOM version; cannot apply alpha migration fix')
+
+    source = component / '__init__.py'
+    original = source.read_bytes().replace(b'\r\n', b'\n')
+    digest = hashlib.sha256(original).hexdigest()
+    if digest == 'd9f6a9bf9f182fe08614ffebd5325ec0b7ff9a1811debf6f6a9c5daea7b7ebe0':
+        return False
+    if digest != 'fe594e7610c0a65c35ece2cde7f52e222959ffaa1eae93fdd5bb01d68773f657':
+        raise RuntimeError('Unexpected BOM alpha source; cannot apply migration fix')
+
+    patched = original.replace(
+        b'config_entry.version = 2\n'
+        b'        hass.config_entries.async_update_entry(config_entry, data=new)',
+        b'hass.config_entries.async_update_entry(config_entry, data=new, version=2)',
+    ).replace(
+        b'config_entry.version = 3\n'
+        b'        hass.config_entries.async_update_entry(config_entry, data=config_entry.data)',
+        b'hass.config_entries.async_update_entry(config_entry, version=3)',
+    )
+    compile(patched, str(source), 'exec')
+    with tempfile.NamedTemporaryFile(dir=component, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        temporary.write_bytes(patched)
+        temporary.chmod(source.stat().st_mode & 0o777)
+        os.replace(temporary, source)
+    finally:
+        temporary.unlink(missing_ok=True)
+    print('[EM Marketplace] Applied BOM alpha migration fix', flush=True)
+    return True
+
 def sync_marketplace_components(entries, dry_run=False, repair=False):
     validate_components(entries)
     require_marketplace()
@@ -448,7 +484,11 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
             else:
                 needed = (not installed or files_missing or
                           bool(target and repo.get('installed_version') != target))
+            patch_bom = (action == 'install' and domain == 'bureau_of_meteorology'
+                         and target in ('v2.0.0-alpha.1', '2.0.0-alpha.1'))
             if not needed:
+                if patch_bom and not dry_run and _patch_bom_alpha_migration():
+                    changes.append({'repository': name, 'action': 'patch', 'version': target})
                 continue
             changes.append({'repository': name, 'action': action, 'version': target})
             if dry_run:
@@ -479,6 +519,8 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
                     raise RuntimeError('Marketplace installed wrong version: ' + name)
                 if domain and not (Path('/config/custom_components') / domain / 'manifest.json').is_file():
                     raise RuntimeError('Marketplace integration files missing: ' + name)
+            if patch_bom:
+                _patch_bom_alpha_migration()
             print('[EM Marketplace] %s: %s' % (action, name), flush=True)
     return changes
 
