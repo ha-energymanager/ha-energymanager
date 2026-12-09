@@ -232,6 +232,66 @@
     em_column: 0
     em_order: 5
   title: Battery Outlook 
+- type: conditional
+  conditions:
+  - entity: switch.bad_weather_mode
+    state: "on"
+  card:
+    type: markdown
+    content: |
+      {%- set provider = states('input_select.electricity_provider') -%}
+      {%- set wholesale = provider in ['Amber Electric', 'LocalVolts'] -%}
+      {%- set high_sell = wholesale and is_state('input_boolean.high_sell_price_toggle', 'on') -%}
+      {%- set icon = states('sensor.home_icon_descriptor_0') | string -%}
+      {%- set text = states('sensor.home_short_text_0') | string -%}
+      {%- set rain_today = states('sensor.home_rain_amount_max_0') | float(none) -%}
+      {%- set rain_tomorrow = states('sensor.home_rain_amount_max_1') | float(none) -%}
+      {%- set limit_today = states('input_number.bad_weather_rain_today') | float(none) -%}
+      {%- set limit_tomorrow = states('input_number.bad_weather_rain_tomorrow') | float(none) -%}
+      {%- set storm = 'storm' in (icon | lower) -%}
+      {%- set today_hit = rain_today is not none and limit_today is not none and rain_today > limit_today -%}
+      {%- set tomorrow_hit = rain_tomorrow is not none and limit_tomorrow is not none and rain_tomorrow > limit_tomorrow -%}
+      {%- if high_sell -%}
+      <ha-alert alert-type="info" title="Bad Weather Mode is on (for information)">High Sell Price Mode is on, and it ignores Bad Weather Mode, so your exports are not restricted. If you turn High Sell Price Mode off, the top two Normal Mode battery tiers will be ignored.</ha-alert>
+      {%- elif wholesale -%}
+      <ha-alert alert-type="warning" title="Bad Weather Mode is on">Battery exports are restricted: the top two Normal Mode battery tiers are ignored. High Sell Price Mode is not affected.</ha-alert>
+      {%- else -%}
+      <ha-alert alert-type="warning" title="Bad Weather Mode is on">Energy Manager is applying your bad weather settings.</ha-alert>
+      {%- endif %}
+      <b>Why (from the current forecast):</b>
+      <ul style="padding-left: 20px; line-height: 1.6;">
+      {%- if storm -%}
+      <li>⛈️ <b>Storm in today's forecast</b>{% if text not in ['unknown', 'unavailable', ''] %} ("{{ text }}"){% endif %}</li>
+      {%- elif icon in ['unknown', 'unavailable', ''] -%}
+      <li>Storm: forecast unavailable</li>
+      {%- else -%}
+      <li>No storm in today's forecast icon</li>
+      {%- endif -%}
+      {%- if rain_today is none or limit_today is none -%}
+      <li>Rain today: forecast unavailable</li>
+      {%- elif today_hit -%}
+      <li>🌧️ <b>Rain today: up to {{ rain_today | round(1) }} mm</b>, above your limit of {{ limit_today | round(1) }} mm</li>
+      {%- else -%}
+      <li>Rain today: up to {{ rain_today | round(1) }} mm, within your limit of {{ limit_today | round(1) }} mm</li>
+      {%- endif -%}
+      {%- if rain_tomorrow is none or limit_tomorrow is none -%}
+      <li>Rain tomorrow: forecast unavailable</li>
+      {%- elif tomorrow_hit -%}
+      <li>🌧️ <b>Rain tomorrow: up to {{ rain_tomorrow | round(1) }} mm</b>, above your limit of {{ limit_tomorrow | round(1) }} mm</li>
+      {%- else -%}
+      <li>Rain tomorrow: up to {{ rain_tomorrow | round(1) }} mm, within your limit of {{ limit_tomorrow | round(1) }} mm</li>
+      {%- endif -%}
+      </ul>
+      {%- if not (storm or today_hit or tomorrow_hit) -%}
+      <p><i>None of the known triggers matches the current forecast. The forecast may have changed since the last decision, which is made every 5 minutes.</i></p>
+      {%- endif -%}
+  view_layout:
+    em_id: bad-weather-mode
+    em_width: 12
+    em_name: Bad Weather Mode
+    em_column: 0
+    em_order: 6
+    em_hidden: true
 - type: markdown
   content: >
     {% if is_state('switch.energy_control_on_off', 'on') %}
