@@ -396,28 +396,19 @@ def _patch_bom_alpha_migration():
     if manifest.get('version') != '2.0.0-alpha.1':
         raise RuntimeError('Unexpected local BOM version; cannot apply alpha migration fix')
 
-    source = component / '__init__.py'
-    original = source.read_bytes().replace(b'\r\n', b'\n')
-    digest = hashlib.sha256(original).hexdigest()
-    if digest == 'd9f6a9bf9f182fe08614ffebd5325ec0b7ff9a1811debf6f6a9c5daea7b7ebe0':
-        return False
-    if digest != 'fe594e7610c0a65c35ece2cde7f52e222959ffaa1eae93fdd5bb01d68773f657':
-        raise RuntimeError('Unexpected BOM alpha source; cannot apply migration fix')
-
-    patched = original.replace(
-        b'config_entry.version = 2\n'
-        b'        hass.config_entries.async_update_entry(config_entry, data=new)',
-        b'hass.config_entries.async_update_entry(config_entry, data=new, version=2)',
-    ).replace(
-        b'config_entry.version = 3\n'
-        b'        hass.config_entries.async_update_entry(config_entry, data=config_entry.data)',
-        b'hass.config_entries.async_update_entry(config_entry, version=3)',
-    )
-    compile(patched, str(source), 'exec')
-    source_stat = source.stat()
     try:
-        with tempfile.NamedTemporaryFile(dir=component, delete=False) as handle:
-            temporary = Path(handle.name)
+        migration = _patch_bom_alpha_source(
+            component / '__init__.py',
+            'fe594e7610c0a65c35ece2cde7f52e222959ffaa1eae93fdd5bb01d68773f657',
+            'd9f6a9bf9f182fe08614ffebd5325ec0b7ff9a1811debf6f6a9c5daea7b7ebe0',
+            _bom_alpha_migration_source,
+        )
+        location = _patch_bom_alpha_source(
+            component / 'config_flow.py',
+            '7397f6b3a68d108d4a755e5baf2e730393ded01b5c18e2fd5c0445f3475c1be0',
+            '5d1c039a05f0f32ec096fcebb7830340931ac9e36198b52da24629455c2ecb94',
+            _bom_alpha_location_source,
+        )
     except PermissionError:
         if os.geteuid() == 0:
             raise
@@ -433,12 +424,58 @@ def _patch_bom_alpha_migration():
         )
         if result.returncode:
             raise RuntimeError(
-                'Unable to apply the BOM migration fix via the SSH add-on: '
+                'Unable to apply the BOM recovery patches via the SSH add-on: '
                 + (result.stderr.strip() or result.stdout.strip() or str(result.returncode))
             )
         if result.stdout:
             print(result.stdout, end='', flush=True)
         return True
+    return migration or location
+
+
+def _bom_alpha_migration_source(original):
+    return original.replace(
+        b'config_entry.version = 2\n'
+        b'        hass.config_entries.async_update_entry(config_entry, data=new)',
+        b'hass.config_entries.async_update_entry(config_entry, data=new, version=2)',
+    ).replace(
+        b'config_entry.version = 3\n'
+        b'        hass.config_entries.async_update_entry(config_entry, data=config_entry.data)',
+        b'hass.config_entries.async_update_entry(config_entry, version=3)',
+    )
+
+
+def _bom_alpha_location_source(original):
+    flow = original.decode('utf-8')
+    start = flow.index('class BomOptionsFlow')
+    options = flow[start:].replace(
+        'class BomOptionsFlow(config_entries.OptionsFlow):\n    """Handle options."""\n',
+        'class BomOptionsFlow(config_entries.OptionsFlowWithReload):\n    """Handle options."""\n\n    automatic_reload = False\n',
+        1,
+    ).replace(
+        '                self.location = place\n                return await self.async_step_weather_name()\n',
+        '                self.location = place\n                entry = self._config_entry\n                if not (entry.options.get(CONF_PLACE_ID) or entry.data.get(CONF_PLACE_ID)):\n                    self.automatic_reload = not entry.update_listeners\n                    return self.async_create_entry(\n                        title="", data={**entry.options, **self.data}\n                    )\n                return await self.async_step_weather_name()\n',
+        1,
+    )
+    return (flow[:start] + options).encode('utf-8')
+
+
+def _patch_bom_alpha_source(source, expected, patched_digest, transform):
+    original = source.read_bytes().replace(b'\r\n', b'\n')
+    digest = hashlib.sha256(original).hexdigest()
+    if digest == patched_digest:
+        return False
+    if digest != expected:
+        raise RuntimeError('Unexpected BOM alpha source: ' + source.name)
+
+    patched = transform(original)
+    if hashlib.sha256(patched).hexdigest() != patched_digest:
+        raise RuntimeError('BOM alpha patch did not produce expected source: ' + source.name)
+    compile(patched, str(source), 'exec')
+    source_stat = source.stat()
+    with tempfile.NamedTemporaryFile(dir=source.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+    
     try:
         temporary.write_bytes(patched)
         if os.geteuid() == 0:
@@ -447,7 +484,7 @@ def _patch_bom_alpha_migration():
         os.replace(temporary, source)
     finally:
         temporary.unlink(missing_ok=True)
-    print('[EM Marketplace] Applied BOM alpha migration fix', flush=True)
+    print('[EM Marketplace] Patched BOM alpha ' + source.name, flush=True)
     return True
 
 def sync_marketplace_components(entries, dry_run=False, repair=False):
