@@ -1,4 +1,4 @@
-<ha-alert alert-type="warning">**BOM weather notice** - An issue with the Bureau of Meteorology (BOM) integration in Home Assistant may cause weather data to be missing in Energy Manager. No changes to your Energy Manager setup are needed. You can track the issue [here](https://github.com/bremor/bureau_of_meteorology/issues/385). Once resolved, this notice will be updated.</ha-alert>
+<ha-alert alert-type="error" title="BOM weather notice">An issue with the Bureau of Meteorology (BOM) integration in Home Assistant may cause weather data to be missing in Energy Manager. No changes to your Energy Manager setup are needed. You can track the issue [here](https://github.com/bremor/bureau_of_meteorology/issues/385). Once resolved, this notice will be updated.</ha-alert>
 
 # Change to Support Model
 
