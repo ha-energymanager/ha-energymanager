@@ -1,6 +1,6 @@
 {
-  "version": "2.1.0",
-  "changelog": "FoxESS support. Updated PV Dashboard framework. Various fixes.<br>Will include forced reboot!",
+  "version": "2.1.1",
+  "changelog": "FoxESS support. Updated PV Dashboard framework. BOM Fix.<br>Will include forced reboot!",
   "restart_required": true,
   "generated_at": "2026-10-27T18:00:00Z",
   "files": {
@@ -950,7 +950,7 @@
       "repository": "bremor/bureau_of_meteorology",
       "type": "integration",
       "action": "install",
-      "version": "latest"
+      "version": "v2.0.0-alpha.1"
     },
     {
       "repository": "zachowj/hass-node-red",
