@@ -27,6 +27,26 @@ INTEGRATIONS = {
 }
 CATEGORIES = {'integration', 'plugin', 'theme', 'template'}
 
+def _install_pinned_marketplace_version(ws, kwargs, version, name):
+    identifier = kwargs['repository']
+    details = ws.call('marketplace/repository/info', repository_id=identifier)
+    bom_alpha = (name.lower() == 'bremor/bureau_of_meteorology'
+                 and version == 'v2.0.0-alpha.1')
+    missing_alpha = bom_alpha and version not in details.get('releases', [])
+    enable_beta = missing_alpha and details.get('beta') is False
+    if enable_beta:
+        ws.call('marketplace/repository/beta', repository=identifier, show_beta=True)
+    try:
+        if missing_alpha:
+            ws.call('marketplace/repository/refresh', repository=identifier)
+            details = ws.call('marketplace/repository/info', repository_id=identifier)
+        if version not in details.get('releases', []):
+            raise RuntimeError('Marketplace version %s not listed for %s' % (version, name))
+        ws.call('marketplace/repository/install', version=version, **kwargs)
+    finally:
+        if enable_beta:
+            ws.call('marketplace/repository/beta', repository=identifier, show_beta=False)
+
 def require_marketplace():
     token = os.environ.get('SUPERVISOR_TOKEN') or os.environ.get('HASSIO_TOKEN')
     if not token:
@@ -502,13 +522,10 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
                         'confirm_replace_built_in', False
                     ),
                 }
-                if version != 'latest':
-                    details = ws.call('marketplace/repository/info', repository_id=identifier)
-                    releases = details.get('releases', [])
-                    if version not in releases:
-                        raise RuntimeError('Marketplace version %s not listed for %s' % (version, name))
-                    kwargs['version'] = version
-                ws.call('marketplace/repository/install', **kwargs)
+                if version == 'latest':
+                    ws.call('marketplace/repository/install', **kwargs)
+                else:
+                    _install_pinned_marketplace_version(ws, kwargs, version, name)
             verified = ws.call('marketplace/repository/info', repository_id=identifier)
             if action == 'remove' and verified.get('installed'):
                 raise RuntimeError('Marketplace removal could not be verified: ' + name)
