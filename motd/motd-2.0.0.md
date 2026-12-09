@@ -1,57 +1,60 @@
-# Energy Manager v2.0.0
+# Energy Manager v2.1.0 has been released
 
-Welcome to Energy Manager v2.0.0.
+Please update to Energy Manager v2.1.0 for some great new features. Perform this through the normal [update process](/energy-pv/em-updates).
 
-This release contains some backend modifications to increase stability of updates and to reduce the requirements of users having to manually update configuration settings to perform an update. It also contains some major user-interface (UI) updates.
+## Flexible Load Scheduler
 
-## Github is now used for updates
+Automatically schedule household appliances such as pool pumps, washing machines, dryers and dishwashers to make the best use of available solar energy, battery storage and cheaper electricity rates.
 
-Github is now the source location for any updates. The **ha-energymanager** repository contains four branches:
-- main
-- early
-- test
-- development
-  
-A new entity, found on the PV Dashboard settings page, allows you to select which branch of "main" or "early" you would like your updates to come from. The "Early" branch will receive updates to new version before the "main" branch, and you're welcome to select "early" if you wish to obtain earlier updates. Just remember there is more risk using the "early" branch because less people will have tested it. If you use "early" there is an expectation that you will report any bugs that you find so that when it is later released to "main" they have been removed.
+Set your preferred operating hours, energy source and scheduling flexibility, and Energy Manager will recommend the most suitable time to run. Create recurring schedules, save up to 20 favourite workloads for quick reuse, and automatically adjust scheduled loads as energy forecasts change.
 
-The procedure for new releases will always proceed through the following order:
-1. Updates are made to "development". You should not use this branch as it will be guaranteed to break your Energy Manager.
-2. Updates are pushed from "development" to "test". You should not use this branch as it is still likely that it will break your Energy Manager.
-3. Updates are pushed from "test" to "early". If you would like to receive early updates, select this branch. By the time the code gets to this branch, it has travelled through both "development" and "test", bugs fixed, and then moved to "early". There is still a chance of bugs being present, but less likely than the previous "test" branch.
-4. Shortly after "early" is released, the "main" branch will get updated and the update is released as GA.
+All designed to maximise solar self-consumption, reduce electricity costs and provide greater control over when your appliances run.
 
-You are most welcome to contribute to this project by creating a pull request against the **development** branch.
-- If you want a new inverter brand supported, you can follow the logic of an existing brand and port it over to the new brand. Please feel free to request help on how to do this if you are not sure.
-- If you see a bug, please create a pull request against the development branch and suggest the fix, if you can see what is wrong
-- If you want to see enhancements or improvements to a dashboard, please feel free to suggest the update through a pull request
+A short walkthrough video can be found [here](https://youtu.be/p9B2bwCIelc).
 
-## The PV Dashboard has changed
+## FoxESS Support
 
-The PV Dashboard has been optimised and has brought aspects from a number of existing dashboards (plus some new stuff) to one dashboard. Information that seldom changes has been moved to another dashboard tab. It is possible, through the PV Dashboard settings, to move around cards and features of the PV Dashboard, hide them, and create your own dashboard profiles.  The dashboards that you make can be exported and shared with others.  Make sure to check out the various customisation options that now can be used with v2.0 of EM.
+Energy Manager v2.1.0 introduces support for FoxESS inverters, allowing users to automatically manage battery charging, discharging and solar energy usage based on Energy Manager's intelligent decisions. FoxESS users can now take advantage of smarter energy management to maximise solar usage, reduce electricity costs and make the most of their battery storage.
 
-## The Price Strategy Configurator has changed
+## PV Dashboard framework update
 
-The SVG images have been replaced for the **wholesale**, **Flow Power** and **GloBird** electricity providers. Now running JS with interactive sliders so that it should be much easier to navigate and configure.
+The customisable PV Dashboard framework has been updated. Tabs now replace profiles (existing profiles will be converted to tabs), with up to eight being able to be created. Now individual logins to Home Assistant will get to create their very own set of dashboards. Each dashboard that you create can now support between 1 to 8 columns, definable by yourself.
 
-## UI entities converted to YAML based
+Optimisations have also been made to reduce the resource requirements of the customisable dashboard.
 
-The Home Assistant side of Energy Manager has grown over the last year and a half and some historical settings remained as part of the user interface and not as Home Assistant YAML. This has caused added steps during an update that the owner of the Home Assistant instance has had to manually do. With the migration to using Github for updates, a migration script was written to migrate the 35 entities that were not yet in YAML, to YAML. What this means as in the future the update procedure should be greatly simplified.
+A short video on the new customisations can be found [here](https://youtu.be/9WiZlRETr3o).
 
-## Other updates
+## New PV Dashboard cards
 
-### MOTD
-This MOTD page now contains three columns, instead of the original single column:
-1. Version specific notes (this column)
-2. General announcements for all versions
-3. Detailed changelog for all versions
+The following new cards are available to be enabled on the PV Dashboard (hidden by default):
+* Energy Consumption - this is a bar chart showing you where your energy consumption is coming from - solar, battery or grid, and at what time of the day
+* Battery Level Bar - a horizontal battery level bar to allow a quick glance at the current battery level
+* Battery Outlook - gives a quick summary of your battery charge, expected overnight low, and how energy you are expecting to import from the grid until solar generation can provide (if your battery is scheduled to meet the minimum SOC set)
+* System Limits - shows if there are constraints on your system, for example, curtailment is active or your battery is full
+* Solar Headroom - allows you to quickly add a load's details (kw, run time) and it will provide you with the suggested best time to run that load
+* Solar Performance - displays a history of your solcast forecast vs your actual generation, to help you confirm whether your Solcast estimates are accurate or not, allowing you to go and fine-tune your settings if required
+* BOM Rain Radar - near live BOM weather radar
 
-### EV Charging
-If EV charging is in progress, Energy Manager will now check with the backend servers once per minute, instead of the default once per 5 minutes. This will give a finer control of EV charging amperage, meaning that it should offer more time-critical decisions like altering the charging rate for solar_only and solar_preferred policies.  You can also enable the EV Charging forecast and also the latest EV Charging decision cards to be placed on the main PV Dashboard for ease of information access.
+You can view a walkthrough of the new dashboard cards [here](https://youtu.be/zz915KOWWhU).
 
-The **events card** has been updated to include EV charging forecasts and history.
+## Energy Plan update
 
-### HACS component add & removes
-Marketplace (formally HACS) component installs and removals, along with specified version requirements, are now included in the update script. This means that if an old component is retired by the Marketplace team that we can simply include the removal and/or replacement in the next update, meaning that you do not need to manually perform the work yourself.  If there are new Marketplace components that would improve Energy Manager, we can simply add them in to be automatically installed on the next update.
+* Energy Plan now spans up to 72hrs
+* Price & Curtailment forecast now spans up to 72hrs (wholesale remains up to 24hrs due to pricing limitations)
+* EV Charging plan now spans up to 72hrs
 
-### Various other bug fixes
-Refer to the Changelog, on the right, for other bug fixes/updates included in v2.0.0
+## Power Boost
+
+A new button has been created which, when enabled, will increase your expected daily power usage by 20%. This means that if you anticipate increased power use for the day, which is not reflected in your power usage profile, that Energy Manager will take this into consideration when making decisions. For example, if your hourly usage is normally 5kWh, when enabled it will assume you will be using 6kWh, and will plan appropriately. This will usually mean that any charging from the grid will occur earlier. Note that the Power Boost button will turn itself off at midnight so that you don't forget to turn it off yourself. You can turn it off before midnight yourself, if the boost should only be very temporary. Note also that the button is disabled and hidden by default, but can be found when you customise your PV Dashboard.
+
+## Support for two batteries (on separate inverters)
+
+If you have two inverters each with their own batteries, Energy Manager v2.1.0 can now support both sets of battery levels by adding them together (this assumes an appropriate integration is installed to read the second battery stack). Note that this is not the same as two stacks of batteries on the same inverter.
+
+## Buy and Sell Daily Totals 
+
+Optimisations have been made to try and more accurately reflect buy and sell totals. Home Assistant only registers values when the state changes at the 5 min mark, so if two consecutive interval happens to have the same profit, for example, the second one is not recorded. The v2.1.0 update should work around the Home Assistant "limitation" and record all intervals.
+
+## Goodwe Stability
+
+Fixes have occurred with the Goodwe scripts to add some more stability to Energy Manager decisions and controls.
