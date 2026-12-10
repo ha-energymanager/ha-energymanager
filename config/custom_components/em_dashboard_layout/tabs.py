@@ -18,6 +18,7 @@ DEFAULT_COLUMNS = 3
 MAX_COLUMNS = 8
 DEFAULT_DEVICE_COLUMNS = {"tablet": 2, "mobile": 1}
 MAX_BYTES = 600_000
+SINGLE_COLUMN_MOBILE_TABS = {"primary", "inverter"}
 
 
 def default_tabs(root: Path | None = None) -> list[dict]:
@@ -63,6 +64,27 @@ def migrate_profiles(legacy: dict) -> list[dict]:
         used.add(tab_id)
         tabs.append({"id": tab_id, "name": profile.get("name", key), "cards": profile.get("cards", {})})
     return tabs
+
+
+def migrate_legacy_mobile(tabs: list[dict]) -> bool:
+    changed = False
+    for tab in tabs:
+        if tab["id"] not in SINGLE_COLUMN_MOBILE_TABS:
+            continue
+        columns = tab["device_columns"]
+        if columns["mobile"] != 1:
+            columns["mobile"] = 1
+            changed = True
+        positions = tab["device_layouts"].get("mobile", {})
+        if any(position["col"] != 0 for position in positions.values()):
+            ordered = sorted(positions.items(),
+                             key=lambda item: (item[1]["col"], item[1]["order"]))
+            tab["device_layouts"] = {**tab["device_layouts"], "mobile": {
+                card_id: {"col": 0, "order": order}
+                for order, (card_id, _) in enumerate(ordered)
+            }}
+            changed = True
+    return changed
 
 
 def validate_tabs(tabs: object, *, migration: bool = False) -> list[dict]:
@@ -152,6 +174,11 @@ async def user_state(hass, user_id: str) -> dict:
     if target.is_file():
         state = await asyncio.to_thread(read_json, target)
         state["tabs"] = validate_tabs(state["tabs"], migration=True)
+        if not state.get("mobile_legacy_migrated", False):
+            if migrate_legacy_mobile(state["tabs"]):
+                state["revision"] += 1
+            state["mobile_legacy_migrated"] = True
+            await asyncio.to_thread(atomic_write, target, state)
         return state
 
     tabs = default_tabs(root)
@@ -165,11 +192,14 @@ async def user_state(hass, user_id: str) -> dict:
                 legacy.get("profiles", {}).get("v1")):
             tabs[1]["cards"] = default_tabs(root)[1]["cards"]
         tabs = validate_tabs(tabs, migration=True)
-        state = {"version": 1, "revision": 0, "tabs": tabs}
+        migrate_legacy_mobile(tabs)
+        state = {"version": 1, "revision": 0, "tabs": tabs,
+                 "mobile_legacy_migrated": True}
         await asyncio.to_thread(atomic_write, target, state)
         await asyncio.to_thread(atomic_write, owner_path, {"user_id": user_id})
         return state
-    state = {"version": 1, "revision": 0, "tabs": tabs}
+    state = {"version": 1, "revision": 0, "tabs": tabs,
+             "mobile_legacy_migrated": True}
     await asyncio.to_thread(atomic_write, target, state)
     return state
 
@@ -201,7 +231,9 @@ async def ws_save_tabs(hass, connection, msg):
             tabs = validate_tabs(msg["tabs"], migration=len(state["tabs"]) > MAX_TABS)
             if len(state["tabs"]) > MAX_TABS and len(tabs) > len(state["tabs"]):
                 raise ValueError("Reduce tabs to eight before creating another")
-            state = {"version": 1, "revision": state["revision"] + 1, "tabs": tabs}
+            migrate_legacy_mobile(tabs)
+            state = {"version": 1, "revision": state["revision"] + 1, "tabs": tabs,
+                     "mobile_legacy_migrated": True}
             root = Path(hass.config.path(".energy_manager", "dashboard_tabs"))
             await asyncio.to_thread(atomic_write, root / f"{connection.user.id}.json", state)
         connection.send_result(msg["id"], state)
