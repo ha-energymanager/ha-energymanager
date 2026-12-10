@@ -1,6 +1,6 @@
 <ha-alert alert-type="error" title="BOM weather notice">An issue with the Bureau of Meteorology (BOM) integration in Home Assistant may cause weather data to be missing in Energy Manager. No changes to your Energy Manager setup are needed. You can track the issue [here](https://github.com/bremor/bureau_of_meteorology/issues/385). Once resolved, this notice will be updated.</ha-alert>
 
-<ha-alert alert-type="success" title="BOM weather update">A temporary fix has been released in Energy Manager v2.1.1 that addresses the BOM integration issue. This fix updates the BOM integration to a 2.0 alpha version, and applies some patches. Once an official stable BOM integration update is released, it will be added to v2.1.2 in the (hopefully) near future. **Please update with priority**. Update through the normal Energy Manager update process.</ha-alert>
+<ha-alert alert-type="success" title="BOM weather update">A temporary fix has been released in Energy Manager v2.1.1 that addresses the BOM integration issue. This fix updates the BOM integration to a 2.0 alpha version, and applies some patches. Once an official stable BOM integration update is released, it will be added to v2.1.2 in the (hopefully) near future. **Please update with priority**. Update through the normal Energy Manager update process. Once updated, go into the BOM Integration and confirm that your location is correct (Settings > Devices & services > Bureau of Meteorology > COG). </ha-alert>
 
 # Change to Support Model
 
