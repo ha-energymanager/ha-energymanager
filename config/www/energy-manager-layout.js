@@ -68,6 +68,7 @@ energy-manager-layout .em-hint{font-size:12px;opacity:.75;margin-top:9px}
   const validColumns=n=>Number.isInteger(n)&&n>=1&&n<=MAX_COLUMNS;
   const DEVICES=['desktop','tablet','mobile'];
   const DEFAULT_DEVICE_COLUMNS={tablet:2,mobile:1};
+  const singleColumnMobile=id=>id==='primary'||id==='inverter';
   const validDeviceColumns=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===2&&validColumns(v.tablet)&&validColumns(v.mobile);
   const deviceColumns=(v,fallback)=>validDeviceColumns(v)?{tablet:v.tablet,mobile:v.mobile}:{tablet:fallback,mobile:fallback};
   const validDeviceLayouts=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(d=>['tablet','mobile'].includes(d)&&v[d]!==null&&typeof v[d]==='object'&&!Array.isArray(v[d])&&Object.keys(v[d]).length<=500&&Object.entries(v[d]).every(([id,p])=>id.length>0&&id.length<=120&&p!==null&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).length===2&&Number.isInteger(p.col)&&p.col>=0&&p.col<MAX_COLUMNS&&Number.isInteger(p.order)&&p.order>=0&&p.order<=1000));
@@ -137,7 +138,7 @@ energy-manager-layout .em-hint{font-size:12px;opacity:.75;margin-top:9px}
     _releaseAll(){for(const index of this._elements.keys())this._releaseCard(index);}
     _activeTab(){return this._profiles.find(t=>t.id===this._activeProfile);}
     _baseColumnCount(){const n=this._activeTab()?.columns;return validColumns(n)?n:DEFAULT_COLUMNS;}
-    _deviceColumns(){return deviceColumns(this._activeTab()?.device_columns,this._baseColumnCount());}
+    _deviceColumns(){const columns=deviceColumns(this._activeTab()?.device_columns,this._baseColumnCount());if(singleColumnMobile(this._activeProfile))columns.mobile=1;return columns;}
     _viewDevice(){return this._picker?this._pickerDevice:this._device;}
     _columnCount(device=this._viewDevice()){return device==='desktop'?this._baseColumnCount():this._deviceColumns()[device]??this._baseColumnCount();}
     _columnIds(){return Array.from({length:this._columnCount()},(_,i)=>i);}
@@ -149,6 +150,7 @@ energy-manager-layout .em-hint{font-size:12px;opacity:.75;margin-top:9px}
       if(device==='desktop')tab.columns=n;else tab.device_columns[device]=n;
     }
     _changeColumns(n,device='desktop'){
+      if(device==='mobile'&&singleColumnMobile(this._activeProfile))return;
       if(this._profileBusy||!DEVICES.includes(device)||!validColumns(n)||n===this._columnCount(device))return;
       const old=this._columnCount(device),before=this._snapshot();
       if(device==='desktop'&&n<old){
@@ -239,6 +241,7 @@ energy-manager-layout .em-hint{font-size:12px;opacity:.75;margin-top:9px}
       for(const tab of tabs){
         if(!validColumns(tab.columns))tab.columns=DEFAULT_COLUMNS;
         tab.device_columns=deviceColumns(tab.device_columns,tab.columns);
+        if(singleColumnMobile(tab.id))tab.device_columns.mobile=1;
         if(!validDeviceLayouts(tab.device_layouts))tab.device_layouts={};
         for(const positions of Object.values(tab.device_layouts))for(const [oldId,target] of aliases){
           if(Object.hasOwn(positions,oldId)){if(!Object.hasOwn(positions,target))positions[target]=positions[oldId];delete positions[oldId];}
@@ -367,7 +370,7 @@ energy-manager-layout .em-hint{font-size:12px;opacity:.75;margin-top:9px}
           columnSelect.style.minWidth='0';columnSelect.style.width='58px';
           for(let n=1;n<=MAX_COLUMNS;n++){const option=el('option','',String(n));option.value=String(n);columnSelect.append(option);}
           columnSelect.value=String(this._columnCount(device));columnSelect.addEventListener('change',()=>this._changeColumns(Number(columnSelect.value),device));
-          columnSelect.disabled=this._profileBusy;columnLabel.append(columnSelect);columnSettings.append(columnLabel);
+          columnSelect.disabled=this._profileBusy||(device==='mobile'&&singleColumnMobile(this._activeProfile));columnLabel.append(columnSelect);columnSettings.append(columnLabel);
         }
         actions.append(columnSettings);
         const history=this._history();
