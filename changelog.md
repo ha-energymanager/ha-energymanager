@@ -1,6 +1,17 @@
 # Changelog
 
 <details open>
+<summary><strong>2.1.1 - 2026-12-10</strong></summary>
+
+### Changed
+* BOM integration fix - old BOM API showing 403 errors
+  * Changed from stable to alpha stream from Marketplace
+  * Added patches for integration migration issues reported in official BOM integration github discussions
+* Updated dashboard framework to force single column on default mobile tabs for users migrating from v2.0.0
+
+</details>
+
+<details open>
 <summary><strong>2.1.0 - 2026-12-05</strong></summary>
 
 ### Added
