@@ -1,4 +1,5 @@
 entity_id,state
+input_boolean.bad_weather_ignore_storm,off
 input_boolean.demand_period_enabled,off
 input_boolean.dynamic_charging,off
 input_boolean.dynamic_reserve,off

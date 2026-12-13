@@ -409,6 +409,10 @@ input_boolean:
     name: high_sell_price_toggle
     icon: mdi:toggle-switch
 
+  bad_weather_ignore_storm:
+    name: bad_weather_ignore_storm
+    icon: mdi:weather-lightning-rainy
+
   inverter_enable_forced_power:
     name: "Enable Forced Charge/Discharge"
     initial: false
