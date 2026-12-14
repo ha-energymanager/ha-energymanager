@@ -28,6 +28,7 @@
   * EV charge energy - 5 min
   * House load energy - 5 min, 15 min, hourly, daily
 * Emergency Alerting System for notification of critical issues
+* Added support for tiered exports in "Other/DIY" plans
  
 #### Changed
 * max_sub_interval changed from 5 mins to 30 seconds for the following entities:
