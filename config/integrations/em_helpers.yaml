@@ -227,7 +227,6 @@ input_select:
   other_export_1_limit_type:
     name: "Export #1 Restriction"
     options:
-      - legacy
       - none
       - fixed
       - tiered
@@ -242,7 +241,6 @@ input_select:
   other_export_2_limit_type:
     name: "Export #2 Restriction"
     options:
-      - legacy
       - none
       - fixed
       - tiered
@@ -257,7 +255,6 @@ input_select:
   other_export_3_limit_type:
     name: "Export #3 Restriction"
     options:
-      - legacy
       - none
       - fixed
       - tiered

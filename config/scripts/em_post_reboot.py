@@ -187,6 +187,52 @@ def notify_update_complete(token, reinstall=False):
             time.sleep(10)
 
 
+def migrate_export_restrictions(token, fresh_install=False):
+    """Convert pre-v2.2 fixed cap settings once after the new helpers exist."""
+    marker = STATE / 'export-restrictions-v2-complete.json'
+    if marker.exists():
+        return
+
+    def call(endpoint, data=None):
+        request = urllib.request.Request(
+            'http://supervisor/core/api/' + endpoint,
+            data=None if data is None else json.dumps(data).encode('utf-8'),
+            method='GET' if data is None else 'POST',
+            headers={'Authorization': 'Bearer ' + token,
+                     'Content-Type': 'application/json'},
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read())
+
+    selectors = {}
+    for period in (1, 2, 3):
+        prefix = f'other_export_{period}'
+        selector = f'input_select.{prefix}_limit_type'
+        current = call('states/' + selector)
+        if current.get('state') not in ('none', 'fixed', 'tiered'):
+            raise RuntimeError(f'Invalid export restriction helper: {selector}')
+        if fresh_install:
+            continue
+        cap = call('states/input_boolean.' + prefix + '_limit').get('state')
+        if cap not in ('on', 'off'):
+            raise RuntimeError(f'Invalid existing export cap: {prefix}')
+        selectors[selector] = 'fixed' if cap == 'on' else 'none'
+
+    for selector, option in selectors.items():
+        call('services/input_select/select_option',
+             {'entity_id': selector, 'option': option})
+        if call('states/' + selector).get('state') != option:
+            raise RuntimeError(f'Export restriction migration not verified: {selector}')
+
+    temporary = marker.with_suffix('.tmp')
+    temporary.write_text(json.dumps({'status': 'complete',
+        'fresh_install': fresh_install, 'selectors': selectors,
+        'completed_at': datetime.now(timezone.utc).isoformat()}, indent=2) + '\n',
+        encoding='utf-8')
+    os.replace(temporary, marker)
+    print('[EM Post-Reboot] Export restriction migration complete', flush=True)
+
+
 def main():
     STATE.mkdir(parents=True, exist_ok=True)
     with LOCK.open('a+') as lock:
@@ -233,6 +279,7 @@ def main():
             print(proc.stdout, flush=True)
             if proc.returncode == 0:
                 if update_mode:
+                    migrate_export_restrictions(token)
                     if STATISTICS_SCRIPT.is_file():
                         try:
                             repair = subprocess.run(
@@ -296,6 +343,8 @@ def main():
                         'Initial helper configuration failed; see post-reboot.log'
                     )
                     return
+
+                migrate_export_restrictions(token, fresh_install=True)
 
                 if SECRETS.is_file():
                     # Initial helper CSV has now been applied; credential values win.

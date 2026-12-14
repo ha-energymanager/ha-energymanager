@@ -2309,43 +2309,4 @@ automation:
             VictoriaMetrics Grafana plugin has been installed, and
             InfluxDB has been removed.
     mode: single
-  - id: em_export_restriction_migration
-    alias: "EM: Migrate and synchronise export restrictions"
-    triggers:
-      - trigger: homeassistant
-        event: start
-      - trigger: state
-        entity_id:
-          - input_select.other_export_1_limit_type
-          - input_select.other_export_2_limit_type
-          - input_select.other_export_3_limit_type
-      - trigger: time_pattern
-        minutes: "/1"
-    actions:
-      - repeat:
-          for_each: [1, 2, 3]
-          sequence:
-            - variables:
-                selector: "input_select.other_export_{{ repeat.item }}_limit_type"
-                cap: "input_boolean.other_export_{{ repeat.item }}_limit"
-            - choose:
-                - conditions: "{{ is_state(selector, 'legacy') and states(cap) in ['on', 'off'] }}"
-                  sequence:
-                    - action: input_select.select_option
-                      target:
-                        entity_id: "{{ selector }}"
-                      data:
-                        option: "{{ 'fixed' if is_state(cap, 'on') else 'none' }}"
-                - conditions: "{{ is_state(selector, 'fixed') and is_state(cap, 'off') }}"
-                  sequence:
-                    - action: input_boolean.turn_on
-                      target:
-                        entity_id: "{{ cap }}"
-                - conditions: "{{ states(selector) in ['none', 'tiered'] and is_state(cap, 'on') }}"
-                  sequence:
-                    - action: input_boolean.turn_off
-                      target:
-                        entity_id: "{{ cap }}"
-    mode: queued
-    max: 10
   # === ENERGY_MANAGER_AUTOMATIONS_END ===
