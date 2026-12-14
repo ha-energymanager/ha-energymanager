@@ -369,6 +369,33 @@ def ensure_marketplace_github(ws, interactive=False):
         'confirm the authenticated connection.'
     )
 
+def _bom_stable_version(value):
+    """Accept stable BoM 2.x or later release tags, never alpha/beta/rc."""
+    match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', str(value or ''))
+    if not match:
+        return None
+    version = tuple(int(part) for part in match.groups())
+    return version if version >= (2, 0, 0) else None
+
+
+def _bom_stable_target(repo):
+    candidates = [repo.get('available_version'), *repo.get('releases', [])]
+    stable = [tag for tag in candidates if _bom_stable_version(tag) is not None]
+    if not stable:
+        raise RuntimeError('Marketplace has no stable BOM 2.0.0 or newer release; '
+                           'refusing to install an alpha or older release')
+    return max(stable, key=_bom_stable_version)
+
+
+def _verify_bom_version(target):
+    manifest = Path('/config/custom_components/bureau_of_meteorology/manifest.json')
+    if not manifest.is_file():
+        raise RuntimeError('Marketplace BOM integration files missing')
+    local = json.loads(manifest.read_text(encoding='utf-8')).get('version')
+    if _bom_stable_version(local) != _bom_stable_version(target):
+        raise RuntimeError(f'BOM files contain {local!r}, expected stable {target!r}')
+
+
 def sync_marketplace_components(entries, dry_run=False, repair=False):
     validate_components(entries)
     require_marketplace()
@@ -437,17 +464,38 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
             if repo.get('category') != category:
                 raise RuntimeError('Marketplace category mismatch for %s: found %s' % (name, repo.get('category')))
             identifier = str(repo['id'])
-            installed = bool(repo.get('installed'))
             version = item.get('version', 'latest')
-            available = repo.get('available_version')
-            target = available if version == 'latest' else version
             domain = INTEGRATIONS.get(name.lower())
+            stable_bom = action == 'install' and domain == 'bureau_of_meteorology' and version == 'latest'
+            if stable_bom:
+                # Refresh the catalogue so a 2.1.1 user's cached alpha cannot
+                # be mistaken for the current release. Do not alter beta settings.
+                if not dry_run:
+                    ws.call('marketplace/repository/refresh', repository=identifier)
+                repo = ws.call('marketplace/repository/info', repository_id=identifier)
+            installed = bool(repo.get('installed'))
+            available = repo.get('available_version')
+            target = _bom_stable_target(repo) if stable_bom else (
+                available if version == 'latest' else version
+            )
+            if stable_bom and installed:
+                installed_stable = _bom_stable_version(repo.get('installed_version'))
+                if installed_stable is not None and installed_stable > _bom_stable_version(target):
+                    # Do not downgrade a newer stable installation on stale metadata.
+                    target = repo['installed_version']
             files_missing = bool(domain and not (Path('/config/custom_components') / domain / 'manifest.json').is_file())
             if action == 'remove':
                 needed = installed
             else:
                 needed = (not installed or files_missing or
                           bool(target and repo.get('installed_version') != target))
+            if stable_bom and installed and not files_missing:
+                try:
+                    _verify_bom_version(target)
+                except (RuntimeError, OSError, ValueError):
+                    needed = True
+                else:
+                    needed = _bom_stable_version(repo.get('installed_version')) != _bom_stable_version(target)
             if not needed:
                 continue
             changes.append({'repository': name, 'action': action, 'version': target})
@@ -462,7 +510,11 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
                         'confirm_replace_built_in', False
                     ),
                 }
-                if version != 'latest':
+                if stable_bom:
+                    # Specify the resolved stable release even when the user
+                    # has enabled pre-releases in Marketplace.
+                    kwargs['version'] = target
+                elif version != 'latest':
                     details = ws.call('marketplace/repository/info', repository_id=identifier)
                     releases = details.get('releases', [])
                     if version not in releases:
@@ -475,7 +527,11 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
             if action == 'install':
                 if not verified.get('installed'):
                     raise RuntimeError('Marketplace install could not be verified: ' + name)
-                if version != 'latest' and verified.get('installed_version') != version:
+                if stable_bom:
+                    if _bom_stable_version(verified.get('installed_version')) != _bom_stable_version(target):
+                        raise RuntimeError('Marketplace installed wrong BOM version: ' + str(verified.get('installed_version')))
+                    _verify_bom_version(target)
+                elif version != 'latest' and verified.get('installed_version') != version:
                     raise RuntimeError('Marketplace installed wrong version: ' + name)
                 if domain and not (Path('/config/custom_components') / domain / 'manifest.json').is_file():
                     raise RuntimeError('Marketplace integration files missing: ' + name)

@@ -331,6 +331,52 @@ def _bom_step(flow, expected_step, values, options=False):
     return result
 
 
+def _bom_select_location(flow, latitude=None, longitude=None, options=False):
+    """Drive the BoM 2.x location menu without changing an existing location."""
+    initial_step = 'init' if options else 'user'
+    if flow.get('type') != 'menu' or flow.get('step_id') != initial_step:
+        raise RuntimeError('Unexpected BOM location menu: ' + json.dumps(flow)[:900])
+    choices = flow.get('menu_options', [])
+    if options and 'existing' in choices:
+        choice = 'existing'
+    elif 'coordinates' in choices:
+        if not isinstance(latitude, (int, float)) or not isinstance(longitude, (int, float)):
+            raise RuntimeError('Existing BOM coordinates unavailable; refusing to guess its location')
+        if not _australian_location(latitude, longitude):
+            raise RuntimeError('BOM coordinates outside Australia; refusing to change location')
+        choice = 'coordinates'
+    else:
+        raise RuntimeError('BOM has no safe location selection: ' + json.dumps(flow)[:900])
+
+    values = {'next_step_id': choice}
+    if options:
+        flow = request('POST', '/options/flow/' + flow['flow_id'], values)
+    else:
+        flow = submit_flow(flow, values)
+
+    if choice == 'coordinates':
+        flow = _bom_step(flow, 'coordinates', {
+            'latitude': latitude, 'longitude': longitude,
+        }, options=options)
+
+    if flow.get('type') != 'form' or flow.get('step_id') != 'weather_name' or flow.get('errors'):
+        raise RuntimeError('BOM could not validate the selected location: ' + json.dumps(flow)[:900])
+    return flow
+
+
+def _bom_weather_name(flow, options=False):
+    """Use BoM's saved station preference for repair, automatic for new entries."""
+    station = _option_fields(flow).get('observation_station')
+    if not station:
+        raise RuntimeError('BOM weather name form has no observation station field')
+    preference = station.get('default') if options else 'auto'
+    if not isinstance(preference, str) or not preference:
+        raise RuntimeError('BOM did not expose the saved observation station; refusing to guess')
+    return _bom_step(flow, 'weather_name', {
+        'weather_name': 'home', 'observation_station': preference,
+    }, options=options)
+
+
 def _bom_weather_registry():
     from marketplace_manager import HAWebSocket
 
@@ -461,17 +507,13 @@ def repair_bom_config(entry, force=False):
         log('BOM required names, enabled groups and seven-day limit verified')
         return
 
+    # The existing-location menu can preserve the saved place, forecast grid
+    # and station even when HA's config-entry listing omits data/options.
     latitude = current.get('latitude')
     longitude = current.get('longitude')
-    if not isinstance(latitude, (int, float)) or not isinstance(longitude, (int, float)):
-        raise RuntimeError('Cannot safely repair BOM: its existing coordinates '
-                           'are not exposed by the config entry')
-
     flow = request('POST', '/options/flow', {'handler': entry['entry_id']})
-    flow = step(flow, 'init', {
-        'latitude': latitude, 'longitude': longitude,
-    })
-    flow = step(flow, 'weather_name', {'weather_name': 'home'})
+    flow = _bom_select_location(flow, latitude, longitude, options=True)
+    flow = _bom_weather_name(flow, options=True)
     flow = step(flow, 'sensors_create', {
         'observations_create': True,
         'forecasts_create': True,
@@ -531,11 +573,8 @@ def _create_bom_at(latitude, longitude, fresh_install=False):
         raise RuntimeError('BOM coordinates are outside Australia; configure the Home Assistant location')
     log(f'Configuring BOM at coordinates: {latitude}, {longitude}')
     flow = start_flow(domain)
-    flow = _bom_step(flow, 'user', {
-        'latitude': latitude,
-        'longitude': longitude,
-    })
-    flow = _bom_step(flow, 'weather_name', {'weather_name': 'home'})
+    flow = _bom_select_location(flow, latitude, longitude)
+    flow = _bom_weather_name(flow)
     flow = _bom_step(flow, 'sensors_create', {
         'observations_create': True,
         'forecasts_create': True,
@@ -557,8 +596,6 @@ def _create_bom_at(latitude, longitude, fresh_install=False):
         raise RuntimeError('BOM configuration did not complete: ' + json.dumps(flow)[:900])
     if not entries('bureau_of_meteorology'):
         raise RuntimeError('BOM config flow completed but no configuration entry exists')
-    if not fresh_install and _bom_home_entry(entries(domain)) is None:
-        raise RuntimeError('BOM setup completed but weather.home was not registered')
     for attempt in range(10):
         if _bom_home_entry(entries('bureau_of_meteorology')) is not None:
             break
@@ -577,6 +614,14 @@ def configure_bom(repair=False):
     existing = entries(domain)
     owner = _bom_home_entry(existing)
     if owner:
+        # Registry entries survive setup errors. Do not report a failed or
+        # retrying BoM integration as healthy merely because its ID exists.
+        if owner.get('state') not in (None, 'loaded'):
+            raise RuntimeError(
+                'Existing BOM weather.home is registered but its entry is '
+                + str(owner.get('state'))
+                + '; preserving configuration. Check BOM integration status in Home Assistant.'
+            )
         log(f"BOM weather.home verified in {owner['entry_id']}; "
             f"preserving {len(existing)} existing BOM configuration(s)")
         return
@@ -607,15 +652,12 @@ def configure_bom(repair=False):
             log('BOM weather.home recovered by reloading existing entry')
             return
 
-    coords = [_bom_entry_coordinates(entry) for entry in existing]
-    latitude, longitude = coords[0]
-    if any(abs(lat - latitude) > 0.00001 or abs(lon - longitude) > 0.00001
-           for lat, lon in coords[1:]):
-        raise RuntimeError('BOM entries have differing coordinates; refusing '
-                           'to silently change any existing location')
-    if not _australian_location(latitude, longitude):
-        raise RuntimeError('Existing BOM coordinates are outside Australia; '
-                           'refusing to rebuild with an incorrect location')
+    # Never delete an existing BoM entry on a failed repair. Temporary API
+    # failures, a pending place migration or an unfamiliar flow must not
+    # destroy the user's entity registry, location or station settings.
+    if len(existing) != 1:
+        raise RuntimeError('Multiple BOM entries exist and weather.home is missing; '
+                           'preserving all entries rather than guessing which to repair')
 
     try:
         repair_bom_config(existing[0], force=True)
@@ -624,18 +666,13 @@ def configure_bom(repair=False):
             log('BOM weather.home created through existing configuration')
             return
     except (RuntimeError, urllib.error.URLError, TimeoutError, OSError) as exc:
-        log(f'BOM in-place repair unsuccessful: {exc}; rebuilding original entries')
+        raise RuntimeError('BOM in-place repair unsuccessful; existing configuration '
+                           'preserved. Check BOM integration settings in Home Assistant: '
+                           + str(exc)) from exc
 
-    log(f'BOM weather.home still absent; rebuilding {len(existing)} broken '
-        'configuration entry/entries at their original coordinates')
-    for entry in existing:
-        request('DELETE', '/entry/' + entry['entry_id'])
-    if entries(domain):
-        raise RuntimeError('BOM removal incomplete; not creating another entry')
-    _create_bom_at(latitude, longitude)
-    if not _wait_for_bom_home():
-        raise RuntimeError('BOM recreation failed to create enabled weather.home')
-    log('BOM weather.home recreated successfully')
+    raise RuntimeError('BOM weather.home still absent after in-place repair; '
+                       'existing configuration preserved. Check BOM integration in Home Assistant.')
+
 
 def enable_solcast_daily_forecasts(entry_id):
     from marketplace_manager import HAWebSocket
