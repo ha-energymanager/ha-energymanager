@@ -780,7 +780,7 @@ automation:
                       {% set energy = measured * w.seconds / 300 if export_measurement_valid else 0 %}
                       {% if mode == 'tiered' and enabled %}
                         {% set ns.tiered = true %}
-                        {% set primary_energy = [energy, [0,allowance-used]|max]|min if complete and states('input_select.' ~ k ~ '_limit_reset') == 'local_day' else 0 %}
+                        {% set primary_energy = [energy, [0,allowance-used]|max]|min if complete and states('input_select.' ~ k ~ '_limit_reset') == 'Per Day' else 0 %}
                         {% set ns.profit = ns.profit + primary_energy * primary + (energy-primary_energy)*excess %}
                       {% else %}
                         {% set ns.profit = ns.profit + energy * primary %}

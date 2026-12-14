@@ -394,11 +394,11 @@ sensor.house_power_from_battery,0
 sensor.house_power_from_grid,0
 sensor.house_power_from_pv,0
 input_select.other_export_1_limit_type,none
-input_select.other_export_1_limit_reset,local_day
+input_select.other_export_1_limit_reset,Per Day
 input_number.other_export_1_excess_tariff,0
 input_select.other_export_2_limit_type,none
-input_select.other_export_2_limit_reset,local_day
+input_select.other_export_2_limit_reset,Per Day
 input_number.other_export_2_excess_tariff,0
 input_select.other_export_3_limit_type,none
-input_select.other_export_3_limit_reset,local_day
+input_select.other_export_3_limit_reset,Per Day
 input_number.other_export_3_excess_tariff,0

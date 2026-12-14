@@ -235,7 +235,8 @@ input_select:
   other_export_1_limit_reset:
     name: "Export #1 Allowance Reset"
     options:
-      - local_day
+      - Per Day
+      - Per Day (Monthly Average)
     icon: mdi:calendar-refresh
 
   other_export_2_limit_type:
@@ -249,7 +250,8 @@ input_select:
   other_export_2_limit_reset:
     name: "Export #2 Allowance Reset"
     options:
-      - local_day
+      - Per Day
+      - Per Day (Monthly Average)
     icon: mdi:calendar-refresh
 
   other_export_3_limit_type:
@@ -263,7 +265,8 @@ input_select:
   other_export_3_limit_reset:
     name: "Export #3 Allowance Reset"
     options:
-      - local_day
+      - Per Day
+      - Per Day (Monthly Average)
     icon: mdi:calendar-refresh
 
   inverter_brand:

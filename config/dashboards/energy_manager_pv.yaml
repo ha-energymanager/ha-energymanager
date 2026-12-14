@@ -981,8 +981,6 @@ views:
                       conditions:
                         - entity: input_boolean.other_export_1
                           state: "on"
-                        - entity: input_boolean.other_export_1_export
-                          state: "on"
                         - entity: input_select.other_export_1_limit_type
                           state: "fixed"
                       row:
@@ -1077,8 +1075,6 @@ views:
                         - entity: input_boolean.other_export_1
                           state: "on"
                         - entity: input_boolean.other_export_2
-                          state: "on"
-                        - entity: input_boolean.other_export_2_export
                           state: "on"
                         - entity: input_select.other_export_2_limit_type
                           state: "fixed"
@@ -1196,8 +1192,6 @@ views:
                         - entity: input_boolean.other_export_2
                           state: "on"
                         - entity: input_boolean.other_export_3
-                          state: "on"
-                        - entity: input_boolean.other_export_3_export
                           state: "on"
                         - entity: input_select.other_export_3_limit_type
                           state: "fixed"
