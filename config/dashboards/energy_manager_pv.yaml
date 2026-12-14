@@ -974,20 +974,47 @@ views:
                       conditions:
                         - entity: input_boolean.other_export_1
                           state: "on"
-                        - entity: input_boolean.other_export_1_export
-                          state: "on"
                       row:
-                        entity: input_boolean.other_export_1_limit
+                        entity: input_select.other_export_1_limit_type
+                        name: "Export restriction"
                     - type: conditional
                       conditions:
                         - entity: input_boolean.other_export_1
                           state: "on"
                         - entity: input_boolean.other_export_1_export
                           state: "on"
-                        - entity: input_boolean.other_export_1_limit
-                          state: "on"
+                        - entity: input_select.other_export_1_limit_type
+                          state: "fixed"
                       row:
                         entity: input_number.other_export_1_kwh
+                        name: "Fixed export cap"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_select.other_export_1_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_number.other_export_1_kwh
+                        name: "Primary rate allowance"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_select.other_export_1_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_number.other_export_1_excess_tariff
+                        name: "Excess export tariff"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_select.other_export_1_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_select.other_export_1_limit_reset
+                        name: "Allowance reset"
                     - type: conditional
                       conditions:
                         - entity: input_boolean.other_export_1
@@ -1042,10 +1069,9 @@ views:
                           state: "on"
                         - entity: input_boolean.other_export_2
                           state: "on"
-                        - entity: input_boolean.other_export_2_export
-                          state: "on"
                       row:
-                        entity: input_boolean.other_export_2_limit
+                        entity: input_select.other_export_2_limit_type
+                        name: "Export restriction"
                     - type: conditional
                       conditions:
                         - entity: input_boolean.other_export_1
@@ -1054,10 +1080,44 @@ views:
                           state: "on"
                         - entity: input_boolean.other_export_2_export
                           state: "on"
-                        - entity: input_boolean.other_export_2_limit
-                          state: "on"
+                        - entity: input_select.other_export_2_limit_type
+                          state: "fixed"
                       row:
                         entity: input_number.other_export_2_kwh
+                        name: "Fixed export cap"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_boolean.other_export_2
+                          state: "on"
+                        - entity: input_select.other_export_2_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_number.other_export_2_kwh
+                        name: "Primary rate allowance"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_boolean.other_export_2
+                          state: "on"
+                        - entity: input_select.other_export_2_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_number.other_export_2_excess_tariff
+                        name: "Excess export tariff"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_boolean.other_export_2
+                          state: "on"
+                        - entity: input_select.other_export_2_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_select.other_export_2_limit_reset
+                        name: "Allowance reset"
                     - type: conditional
                       conditions:
                         - entity: input_boolean.other_export_1
@@ -1126,10 +1186,9 @@ views:
                           state: "on"
                         - entity: input_boolean.other_export_3
                           state: "on"
-                        - entity: input_boolean.other_export_3_export
-                          state: "on"
                       row:
-                        entity: input_boolean.other_export_3_limit
+                        entity: input_select.other_export_3_limit_type
+                        name: "Export restriction"
                     - type: conditional
                       conditions:
                         - entity: input_boolean.other_export_1
@@ -1140,10 +1199,50 @@ views:
                           state: "on"
                         - entity: input_boolean.other_export_3_export
                           state: "on"
-                        - entity: input_boolean.other_export_3_limit
-                          state: "on"
+                        - entity: input_select.other_export_3_limit_type
+                          state: "fixed"
                       row:
                         entity: input_number.other_export_3_kwh
+                        name: "Fixed export cap"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_boolean.other_export_2
+                          state: "on"
+                        - entity: input_boolean.other_export_3
+                          state: "on"
+                        - entity: input_select.other_export_3_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_number.other_export_3_kwh
+                        name: "Primary rate allowance"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_boolean.other_export_2
+                          state: "on"
+                        - entity: input_boolean.other_export_3
+                          state: "on"
+                        - entity: input_select.other_export_3_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_number.other_export_3_excess_tariff
+                        name: "Excess export tariff"
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_export_1
+                          state: "on"
+                        - entity: input_boolean.other_export_2
+                          state: "on"
+                        - entity: input_boolean.other_export_3
+                          state: "on"
+                        - entity: input_select.other_export_3_limit_type
+                          state: "tiered"
+                      row:
+                        entity: input_select.other_export_3_limit_reset
+                        name: "Allowance reset"
               - type: conditional
                 conditions:
                   - entity: input_select.electricity_provider
