@@ -370,7 +370,6 @@ def ensure_marketplace_github(ws, interactive=False):
     )
 
 def _bom_stable_version(value):
-    """Accept stable BoM 2.x or later release tags, never alpha/beta/rc."""
     match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', str(value or ''))
     if not match:
         return None
@@ -468,8 +467,6 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
             domain = INTEGRATIONS.get(name.lower())
             stable_bom = action == 'install' and domain == 'bureau_of_meteorology' and version == 'latest'
             if stable_bom:
-                # Refresh the catalogue so a 2.1.1 user's cached alpha cannot
-                # be mistaken for the current release. Do not alter beta settings.
                 if not dry_run:
                     ws.call('marketplace/repository/refresh', repository=identifier)
                 repo = ws.call('marketplace/repository/info', repository_id=identifier)
@@ -481,7 +478,6 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
             if stable_bom and installed:
                 installed_stable = _bom_stable_version(repo.get('installed_version'))
                 if installed_stable is not None and installed_stable > _bom_stable_version(target):
-                    # Do not downgrade a newer stable installation on stale metadata.
                     target = repo['installed_version']
             files_missing = bool(domain and not (Path('/config/custom_components') / domain / 'manifest.json').is_file())
             if action == 'remove':
