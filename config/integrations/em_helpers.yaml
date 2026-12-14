@@ -224,6 +224,51 @@ command_line:
 
 # === ENERGY_MANAGER_UPDATE_INPUTS_START v2.1.0 ===
 input_select:
+  other_export_1_limit_type:
+    name: "Export #1 Restriction"
+    options:
+      - legacy
+      - none
+      - fixed
+      - tiered
+    icon: mdi:format-list-bulleted
+
+  other_export_1_limit_reset:
+    name: "Export #1 Allowance Reset"
+    options:
+      - local_day
+    icon: mdi:calendar-refresh
+
+  other_export_2_limit_type:
+    name: "Export #2 Restriction"
+    options:
+      - legacy
+      - none
+      - fixed
+      - tiered
+    icon: mdi:format-list-bulleted
+
+  other_export_2_limit_reset:
+    name: "Export #2 Allowance Reset"
+    options:
+      - local_day
+    icon: mdi:calendar-refresh
+
+  other_export_3_limit_type:
+    name: "Export #3 Restriction"
+    options:
+      - legacy
+      - none
+      - fixed
+      - tiered
+    icon: mdi:format-list-bulleted
+
+  other_export_3_limit_reset:
+    name: "Export #3 Allowance Reset"
+    options:
+      - local_day
+    icon: mdi:calendar-refresh
+
   inverter_brand:
     name: Inverter Brand
     icon: mdi:form-select
@@ -757,6 +802,33 @@ input_button:
     icon: mdi:restore
 
 input_number:
+  other_export_1_excess_tariff:
+    name: "Export #1 Excess Tariff"
+    min: -1
+    max: 1
+    step: 0.001
+    mode: box
+    unit_of_measurement: "$/kWh"
+    icon: mdi:currency-usd
+
+  other_export_2_excess_tariff:
+    name: "Export #2 Excess Tariff"
+    min: -1
+    max: 1
+    step: 0.001
+    mode: box
+    unit_of_measurement: "$/kWh"
+    icon: mdi:currency-usd
+
+  other_export_3_excess_tariff:
+    name: "Export #3 Excess Tariff"
+    min: -1
+    max: 1
+    step: 0.001
+    mode: box
+    unit_of_measurement: "$/kWh"
+    icon: mdi:currency-usd
+
   inverter_import_limit:
     name: Inverter Size
     icon: mdi:home-import-outline
