@@ -332,7 +332,6 @@ def _bom_step(flow, expected_step, values, options=False):
 
 
 def _bom_select_location(flow, latitude=None, longitude=None, options=False):
-    """Drive the BoM 2.x location menu without changing an existing location."""
     initial_step = 'init' if options else 'user'
     if flow.get('type') != 'menu' or flow.get('step_id') != initial_step:
         raise RuntimeError('Unexpected BOM location menu: ' + json.dumps(flow)[:900])
@@ -365,7 +364,6 @@ def _bom_select_location(flow, latitude=None, longitude=None, options=False):
 
 
 def _bom_weather_name(flow, options=False):
-    """Use BoM's saved station preference for repair, automatic for new entries."""
     station = _option_fields(flow).get('observation_station')
     if not station:
         raise RuntimeError('BOM weather name form has no observation station field')
@@ -507,8 +505,6 @@ def repair_bom_config(entry, force=False):
         log('BOM required names, enabled groups and seven-day limit verified')
         return
 
-    # The existing-location menu can preserve the saved place, forecast grid
-    # and station even when HA's config-entry listing omits data/options.
     latitude = current.get('latitude')
     longitude = current.get('longitude')
     flow = request('POST', '/options/flow', {'handler': entry['entry_id']})
@@ -652,9 +648,6 @@ def configure_bom(repair=False):
             log('BOM weather.home recovered by reloading existing entry')
             return
 
-    # Never delete an existing BoM entry on a failed repair. Temporary API
-    # failures, a pending place migration or an unfamiliar flow must not
-    # destroy the user's entity registry, location or station settings.
     if len(existing) != 1:
         raise RuntimeError('Multiple BOM entries exist and weather.home is missing; '
                            'preserving all entries rather than guessing which to repair')
