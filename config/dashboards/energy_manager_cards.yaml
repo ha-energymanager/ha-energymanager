@@ -393,7 +393,7 @@
       {% if tier_match %}
         {% set tier_html %}
           {% for t in tier_detail.get('tiers', []) %}
-            <li><b>Export Tariff #{{ t.period }} — {{ 'Monthly average' if t.monthly else 'Daily allowance' }}</b>
+            <li>Export Tariff #{{ t.period }} — {{ 'Monthly average' if t.monthly else 'Daily allowance' }}
             <ul>
               {% if t.today_kwh is number %}
                 <li>Exported today: {{ t.today_kwh | round(1) }} kWh{% if not t.monthly %} / {{ t.daily_allowance_kwh | round(1) }} kWh primary allowance{% endif %}</li>
