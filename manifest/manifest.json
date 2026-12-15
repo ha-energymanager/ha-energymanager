@@ -230,12 +230,24 @@
       "backup_current": true,
       "new_in_version": "2.0.0"
     },
+    "dashboards/energy_manager_tariffs.yaml": {
+      "action": "replace",
+      "description": "Tariff Simulator dashboard",
+      "backup_current": true,
+      "new_in_version": "2.2.0"
+    },
     "www/em-sidebar-initialiser.js": {
       "action": "replace",
       "description": "Sidebar Initialiser",
       "backup_current": true,
       "new_in_version": "2.1.0"
     },
+    "www/em-tariff-simulator.js": {
+      "action": "replace",
+      "description": "Tariff Simulator",
+      "backup_current": true,
+      "new_in_version": "2.2.0"
+    },    
     "www/energy-manager-settings.svg": {
       "action": "remove",
       "description": "Energy Manager Settings Graphic",
@@ -782,6 +794,11 @@
     "url": "/local/energy-manager-layout.js",
     "type": "module",
     "new_in_version": "2.0.0"
+    },
+    {
+    "url": "/local/em-tariff-simulator.js",
+    "type": "module",
+    "new_in_version": "2.2.0"
     },
     {
     "url": "/local/cards/apexcharts-card.js",
