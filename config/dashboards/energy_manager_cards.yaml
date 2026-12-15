@@ -389,9 +389,9 @@
         .replace('PKCR','provider kWh cap reached; battery export stopped.')
         .replace('DRNBER','Dynamic reserve: no battery export required now. Target reserve')
       %}
-      <ul style="padding-left: 20px; font-size: 1.1em; line-height: 1.6;">
-        {{ translated_content }}
-        {% if tier_match %}
+      {% set tier_html = '' %}
+      {% if tier_match %}
+        {% set tier_html %}
           {% for t in tier_detail.get('tiers', []) %}
             <li><b>Export Tariff #{{ t.period }} — {{ 'Monthly average' if t.monthly else 'Daily allowance' }}</b>
             <ul>
@@ -418,7 +418,10 @@
               <li>Applicable rate in this period: {{ (t.effective_rate * 100) | round(2) }} c/kWh (primary {{ (t.primary_rate * 100) | round(2) }}c, excess {{ (t.excess_rate * 100) | round(2) }}c)</li>
             </ul></li>
           {% endfor %}
-        {% endif %}
+        {% endset %}
+      {% endif %}
+      <ul style="padding-left: 20px; font-size: 1.1em; line-height: 1.6;">
+        {{ translated_content }}{{ tier_html | trim | replace('\n', '') | replace('\r', '') }}
       </ul>
       {% set epoch = states('sensor.energy_manager_decision_timestamp') | int(0) %}
       **Last Updated:** {{ epoch | timestamp_custom('%d %b %Y at %I:%M %p', true) }}
