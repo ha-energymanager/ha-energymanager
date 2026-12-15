@@ -277,6 +277,11 @@
     Amber Electric/LocalVolts pricing is received (if applicable), and your BOM integration is working. You must also have entered your Energy
     Manager API key. Only after this will Energy Manager attempt to connect through to the Energy Manager API servers.</p></i>
     {% else %}
+      {% set tier_detail = state_attr('sensor.energy_manager_plan', 'tiered_decision_detail') %}
+      {% set tier_match = tier_detail is mapping and tier_detail.get('summary') == file_content and '<li>TA:' in file_content %}
+      {% if tier_match %}
+        {% set file_content = tier_detail.get('base', file_content) %}
+      {% endif %}
       {% set translated_content = file_content
         .replace('Mode: Self', 'Mode: Self Consumption')
         .replace('Mode: Imp', 'Mode: Import')
@@ -310,6 +315,7 @@
         .replace('SL:','Sell band:')
         .replace('CT:','Curtailment:')
         .replace('EREM:','Export Remaining:')
+        .replace('TA:','Tiered export period: ')
       %}
       {% set translated_content = translated_content
         .replace('CTD:','Curtailment: Disabled (User override)')
@@ -385,6 +391,34 @@
       %}
       <ul style="padding-left: 20px; font-size: 1.1em; line-height: 1.6;">
         {{ translated_content }}
+        {% if tier_match %}
+          {% for t in tier_detail.get('tiers', []) %}
+            <li><b>Export Tariff #{{ t.period }} — {{ 'Monthly average' if t.monthly else 'Daily allowance' }}</b>
+            <ul>
+              {% if t.today_kwh is number %}
+                <li>Exported today: {{ t.today_kwh | round(1) }} kWh{% if not t.monthly %} / {{ t.daily_allowance_kwh | round(1) }} kWh primary allowance{% endif %}</li>
+              {% else %}
+                <li>Today's export usage unavailable (incomplete history)</li>
+              {% endif %}
+              {% if t.complete and t.used_kwh is number and t.allowance_kwh is number and t.remaining_kwh is number %}
+                {% if t.monthly %}
+                  <li>Billing-cycle export: {{ t.used_kwh | round(1) }} / {{ t.allowance_kwh | round(1) }} kWh</li>
+                  {% if t.average_to_date_kwh is number %}
+                    <li>Average per billing day to date: {{ t.average_to_date_kwh | round(1) }} / {{ t.daily_allowance_kwh | round(1) }} kWh/day (includes today)</li>
+                  {% endif %}
+                  {% if t.remaining_daily_average_kwh is number %}
+                    <li>Available average: {{ t.remaining_daily_average_kwh | round(1) }} kWh/day over {{ t.days_remaining }} days (including today)</li>
+                  {% endif %}
+                  <li>Next reset: {{ t.cycle_end }}</li>
+                {% endif %}
+                <li>Primary allowance remaining: {{ t.remaining_kwh | round(1) }} kWh{% if t.remaining_kwh <= 0 %} (exhausted){% endif %}</li>
+              {% else %}
+                <li>Allowance history incomplete — excess rate used for decisions</li>
+              {% endif %}
+              <li>Applicable rate in this period: {{ (t.effective_rate * 100) | round(2) }} c/kWh (primary {{ (t.primary_rate * 100) | round(2) }}c, excess {{ (t.excess_rate * 100) | round(2) }}c)</li>
+            </ul></li>
+          {% endfor %}
+        {% endif %}
       </ul>
       {% set epoch = states('sensor.energy_manager_decision_timestamp') | int(0) %}
       **Last Updated:** {{ epoch | timestamp_custom('%d %b %Y at %I:%M %p', true) }}
