@@ -1,0 +1,8 @@
+title: Tariff Simulator
+views:
+  - title: Tariff Simulator
+    path: comparison
+    icon: mdi:chart-bar
+    type: panel
+    cards:
+      - type: custom:em-tariff-simulator
