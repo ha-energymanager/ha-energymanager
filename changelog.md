@@ -4,6 +4,7 @@
 <summary><strong>2.2.0 - 2027-02-xx</strong></summary>
 
 ### Added
+* Tariff Simulator - compare your own historical data on other tariff plans
 * New features added to Dashboard Layout card
   * Multi-column card spanning.
   * Fractional card widths across multiple columns.
