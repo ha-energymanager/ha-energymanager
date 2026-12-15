@@ -278,7 +278,7 @@
     Manager API key. Only after this will Energy Manager attempt to connect through to the Energy Manager API servers.</p></i>
     {% else %}
       {% set tier_detail = state_attr('sensor.energy_manager_plan', 'tiered_decision_detail') %}
-      {% set tier_match = tier_detail is mapping and tier_detail.get('summary') == file_content and '<li>TA:' in file_content %}
+      {% set tier_match = is_state('input_select.electricity_provider', 'Other') and tier_detail is mapping and tier_detail.get('summary') == file_content and '<li>TA:' in file_content %}
       {% if tier_match %}
         {% set file_content = tier_detail.get('base', file_content) %}
       {% endif %}
