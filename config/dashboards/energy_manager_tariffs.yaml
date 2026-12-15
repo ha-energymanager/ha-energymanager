@@ -2,7 +2,7 @@ title: Tariff Simulator
 views:
   - title: Tariff Simulator
     path: comparison
-    icon: mdi:chart-bar
+    icon: mdi:cash-multiple
     type: panel
     cards:
       - type: custom:em-tariff-simulator
