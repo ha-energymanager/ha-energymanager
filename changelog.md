@@ -38,6 +38,7 @@
   * sensor.pv_energy_total
   * sensor.battery_charge_energy_total
   * sensor.battery_discharge_energy_total
+* Flexible Load Scheduler - ability to clear failed runs
 
 #### Fixed
 
