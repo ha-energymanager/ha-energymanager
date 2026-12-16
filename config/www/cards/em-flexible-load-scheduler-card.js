@@ -908,6 +908,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
                 <button id="clear-completed" type="button" hidden>Clear completed runs</button>
                 <button id="clear-cancelled" type="button" hidden>Clear cancelled runs</button>
                 <button id="clear-skipped" type="button" hidden>Clear skipped runs</button>
+                <button id="clear-failed" type="button" hidden>Clear failed runs</button>
               </div>
             </div>
             <ul id="history-list"></ul>
@@ -967,13 +968,13 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
             <strong>Update favourite</strong> to save permanent changes. <strong>Duplicate</strong> creates a draft for a new favourite.
             A completed run can be loaded again using <strong>Use again</strong>.</p>
           <p>Under <strong>Load schedules</strong>, use <strong>Edit</strong> or <strong>Edit today</strong> to preview changes
-            before saving. <strong>Edit repeat</strong> changes the recurring schedule from tomorrow without changing existing individual runs. Use <strong>Cancel run</strong> to end a running load. If no end automation is configured, stop the appliance manually. <strong>Clear completed runs</strong> removes finished entries from <strong>Recent load runs</strong>. <strong>Clear skipped runs</strong> removes skipped runs that can no longer be restored.</p>
+            before saving. <strong>Edit repeat</strong> changes the recurring schedule from tomorrow without changing existing individual runs. Use <strong>Cancel run</strong> to end a running load. If no end automation is configured, stop the appliance manually. <strong>Clear completed runs</strong> removes finished entries from <strong>Recent load runs</strong>. <strong>Clear skipped runs</strong> removes skipped runs that can no longer be restored. <strong>Clear failed runs</strong> removes failed entries from run history without clearing runs whose stop automation failed.</p>
         </details>
       </ha-card>`;
     this._get("add").addEventListener("click", () => this._addLoad());
     this._get("approve").addEventListener("click", () => this._approve());
     this._get("cancel-edit").addEventListener("click", () => this._endEdit());
-    for (const status of ["cancelled", "completed", "skipped"]) {
+    for (const status of ["cancelled", "completed", "skipped", "failed"]) {
       this._get("clear-" + status).addEventListener("click", event => this._clearHistory(event.currentTarget, status));
     }
   }
@@ -1894,6 +1895,8 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       !jobs.some(job => job.status === "completed");
     this._get("clear-skipped").hidden = !admin || !this._backend?.supports_clear_skipped ||
       !jobs.some(job => job.status === "skipped" && !(job.unskip_until > Date.now() / 1000));
+    this._get("clear-failed").hidden = !admin || !this._backend?.supports_clear_failed ||
+      !jobs.some(job => job.status === "failed");
     const repeatList = this._get("repeat-list");
     repeatList.replaceChildren();
     for (const entry of repeats) {
