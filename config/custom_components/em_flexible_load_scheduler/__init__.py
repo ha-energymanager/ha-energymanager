@@ -182,7 +182,7 @@ async def async_setup(hass, config):
     scheduler = Scheduler(hass, config[DOMAIN])
     await scheduler.restore()
     hass.data[DOMAIN] = scheduler
-    for command in (ws_subscribe, ws_approve, ws_cancel, ws_cancel_repeat, ws_retry_stop, ws_unskip, ws_clear_cancelled, ws_clear_completed, ws_clear_skipped, ws_edit, ws_edit_preview, ws_edit_repeat,
+    for command in (ws_subscribe, ws_approve, ws_cancel, ws_cancel_repeat, ws_retry_stop, ws_unskip, ws_clear_cancelled, ws_clear_completed, ws_clear_skipped, ws_clear_failed, ws_edit, ws_edit_preview, ws_edit_repeat,
                     ws_save_favourite, ws_update_favourite, ws_delete_favourite,
                     ws_upcoming_get, ws_upcoming_save, ws_upcoming_subscribe):
         websocket_api.async_register_command(hass, command)
@@ -306,6 +306,15 @@ async def ws_clear_skipped(hass, connection, msg):
 @handle_scheduler_errors
 async def ws_clear_completed(hass, connection, msg):
     count = await hass.data[DOMAIN].clear_history("completed")
+    connection.send_result(msg["id"], {"count": count})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/clear_failed"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@handle_scheduler_errors
+async def ws_clear_failed(hass, connection, msg):
+    count = await hass.data[DOMAIN].clear_history("failed")
     connection.send_result(msg["id"], {"count": count})
 
 
@@ -498,6 +507,7 @@ class Scheduler:
             "supports_edit_repeat": True,
             "supports_clear_completed": True,
             "supports_clear_skipped": True,
+            "supports_clear_failed": True,
             "supports_cancel_running": True,
             "supports_forecast_repeats": True,
             "supports_repeat_predictions": True,
