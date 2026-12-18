@@ -6,7 +6,17 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 SEVERITIES = ("critical", "warning", "info", "success")
-TARGETS = {"all", "em_version", "branch", "inverter_brand", "retailer", "integration", "integration_version"}
+TARGETS = {"all", "em_version", "prerelease_version", "branch", "inverter_brand", "retailer", "integration", "integration_version"}
+PRERELEASE_BRANCHES = ("test", "development")
+
+
+def parse_prerelease(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d+\.\d+\.\d+(?:a|b|rc)\d+", value):
+        return None
+    try:
+        return str(Version(value))
+    except ValueError:
+        return None
 
 
 def timestamp(value):
@@ -50,6 +60,11 @@ def validate(payload):
             if value is not None:
                 timestamp(value)
             clean[key] = value
+        if "repeat_hours" in item:
+            repeat = item["repeat_hours"]
+            if type(repeat) is not int or not 1 <= repeat <= 8760:
+                raise ValueError("Invalid repeat_hours")
+            clean["repeat_hours"] = repeat
         targets = item.get("targets", {"all": True})
         if not isinstance(targets, dict) or not targets or set(targets) - TARGETS:
             raise ValueError("Invalid targets")
@@ -58,7 +73,7 @@ def validate(payload):
         for key, value in targets.items():
             if key == "all":
                 continue
-            if key in ("em_version", "integration_version"):
+            if key in ("em_version", "prerelease_version", "integration_version"):
                 if not isinstance(value, str) or not value or len(value) > 200:
                     raise ValueError("Invalid version range")
                 SpecifierSet(value)
@@ -79,8 +94,15 @@ def matches(item, site, now=None):
     if targets.get("all"):
         return True
     for key, value in targets.items():
-        if key in ("em_version", "integration_version"):
-            actual = site.get("em_version") if key == "em_version" else site.get("integrations", {}).get(targets["integration"][0].casefold())
+        if key in ("em_version", "prerelease_version", "integration_version"):
+            if key == "prerelease_version":
+                if site.get("branch") not in PRERELEASE_BRANCHES:
+                    return False
+                actual = parse_prerelease(site.get(key))
+            elif key == "em_version":
+                actual = site.get(key)
+            else:
+                actual = site.get("integrations", {}).get(targets["integration"][0].casefold())
             try:
                 if not actual or not SpecifierSet(value).contains(Version(actual), prereleases=True):
                     return False

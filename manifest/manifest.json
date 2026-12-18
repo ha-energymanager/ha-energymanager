@@ -694,6 +694,11 @@
       "description": "Energy Manager emergency alerts validation.py",
       "new_in_version": "2.2.0"
     },
+    "custom_components/em_alerts/prerelease.txt": {
+      "action": "replace",
+      "description": "Energy Manager alert pre-release identifier",
+      "new_in_version": "2.2.0"
+    },
     "custom_components/em_alerts/brand/icon.png": {
       "action": "replace",
       "description": "Energy Manager Logo",

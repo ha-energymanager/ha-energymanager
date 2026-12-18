@@ -3,6 +3,7 @@ from datetime import timedelta
 import json
 import logging
 import random
+import time
 from pathlib import Path
 
 import aiohttp
@@ -14,7 +15,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
 from homeassistant.components import persistent_notification
 
-from .validation import validate, matches, SEVERITIES
+from .validation import validate, matches, parse_prerelease, PRERELEASE_BRANCHES, SEVERITIES
 
 DOMAIN = "em_alerts"
 ENTITY = "sensor.em_emergency_alerts"
@@ -30,6 +31,7 @@ async def async_setup(hass, config):
     cache = []
     etag = None
     notified = {}
+    last_notified = {}
     last_success = None
     version = None
     stopped = False
@@ -41,19 +43,27 @@ async def async_setup(hass, config):
         except OSError:
             return None
 
+    def read_prerelease():
+        try:
+            value = Path(hass.config.path("custom_components", DOMAIN, "prerelease.txt")).read_text(encoding="utf-8").strip()
+            return parse_prerelease(value)
+        except (OSError, UnicodeError):
+            return None
+
     try:
         saved = await store.async_load()
         if saved:
             cache = validate({"schema_version": 1, "alerts": saved["alerts"]})
             etag = saved.get("etag")
             notified = saved.get("notified", {})
+            last_notified = saved.get("last_notified", {})
             last_success = saved.get("last_success")
     except (ValueError, TypeError, KeyError, OSError):
         LOGGER.warning("Could not restore emergency alert cache")
-        cache, etag, notified, last_success = [], None, {}, None
+        cache, etag, notified, last_notified, last_success = [], None, {}, {}, None
 
     async def publish():
-        nonlocal notified
+        nonlocal notified, last_notified
         def state(entity):
             value = hass.states.get(entity)
             return value.state if value and value.state not in ("unknown", "unavailable") else None
@@ -69,27 +79,43 @@ async def async_setup(hass, config):
                 integrations[domain] = integration.manifest.get("version")
             except Exception:
                 integrations[domain] = None
-        site = {"em_version": version, "branch": state("input_select.em_update_branch"),
+        branch = state("input_select.em_update_branch")
+        prerelease = None
+        if branch in PRERELEASE_BRANCHES:
+            prerelease = await hass.async_add_executor_job(read_prerelease)
+            branch = state("input_select.em_update_branch")
+            if branch not in PRERELEASE_BRANCHES:
+                prerelease = None
+        site = {"em_version": version, "branch": branch, "prerelease_version": prerelease,
                 "inverter_brand": state("input_select.inverter_brand"),
                 "retailer": state("input_select.electricity_provider"), "integrations": integrations}
         active = sorted((item for item in cache if matches(item, site)), key=lambda item: SEVERITIES.index(item["severity"]))
         hass.states.async_set(ENTITY, len(active), {"friendly_name": "Energy Manager Emergency Alerts", "alerts": active, "last_success": last_success})
         actionable = {item["id"]: item for item in active if item["severity"] in ("critical", "warning")}
         next_notified = {}
+        next_last_notified = {}
+        now = time.time()
         for aid in set(notified) - set(actionable):
             persistent_notification.async_dismiss(hass, "em_alert_" + aid)
         for aid, item in actionable.items():
             signature = [item["severity"], item["title"], item["message"]]
             next_notified[aid] = signature
-            if notified.get(aid) != signature:
+            repeat = item.get("repeat_hours")
+            last = last_notified.get(aid)
+            due = repeat is not None and (type(last) not in (int, float) or not 0 < last <= now or now - last >= repeat * 3600)
+            if notified.get(aid) != signature or due:
                 heading = "Critical alert" if item["severity"] == "critical" else "Urgent warning"
                 persistent_notification.async_create(hass, item["title"] + "\n\n" + item["message"], title="Energy Manager – " + heading, notification_id="em_alert_" + aid)
-        changed = notified != next_notified
+                last = now
+            if repeat is not None:
+                next_last_notified[aid] = last
+        changed = notified != next_notified or last_notified != next_last_notified
         notified = next_notified
+        last_notified = next_last_notified
         return changed
 
     async def persist():
-        await store.async_save({"alerts": cache, "etag": etag, "notified": notified, "last_success": last_success})
+        await store.async_save({"alerts": cache, "etag": etag, "notified": notified, "last_notified": last_notified, "last_success": last_success})
 
     async def poll(_now=None):
         nonlocal cache, etag, last_success, version
@@ -128,7 +154,10 @@ async def async_setup(hass, config):
             return
         async with lock:
             if await publish():
-                await persist()
+                try:
+                    await persist()
+                except OSError:
+                    LOGGER.warning("Could not save emergency alert cache")
 
     @callback
     def start(_event=None):
@@ -144,7 +173,11 @@ async def async_setup(hass, config):
             cancel()
 
     version = await hass.async_add_executor_job(read_version)
-    await publish()
+    if await publish():
+        try:
+            await persist()
+        except OSError:
+            LOGGER.warning("Could not save emergency alert cache")
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop)
     @callback
     def schedule(_event=None):
