@@ -41,6 +41,7 @@
 * Flexible Load Scheduler - ability to clear failed runs
 
 #### Fixed
+* 'dict object' error for ev_charge_kw in mini forecast card fixed
 
 </details>
 
