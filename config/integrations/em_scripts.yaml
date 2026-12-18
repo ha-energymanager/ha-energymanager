@@ -3186,6 +3186,8 @@ script:
               {{ states('sensor.sigenergy_daily_pv_energy') | float(0) }}
             {% elif brand == 'alphaess' %}
               {{ states('sensor.alphaess_daily_pv_energy') | float(0) }}
+            {% elif brand == 'foxess' %}
+              {{ ([0, fox_solar_w | float(0) + additional] | max) | round(0) }}
             {% elif brand in ['goodwe', 'goodwe_et', 'goodwe_int'] %}
               {% if states('sensor.goodwe_today_s_pv_generation') not in ['unknown', 'unavailable'] %}
                 {{ states('sensor.goodwe_today_s_pv_generation') | float(0) }}
