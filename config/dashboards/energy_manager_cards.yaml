@@ -626,7 +626,7 @@
     {% for r in timeline[:10] %}
       {% set pv = r.inputs.pv_kw | float(0) %}
       {% set load = r.inputs.load_kw | float(0) %}
-      {% set ev = r.inputs.ev_charge_kw | float(0) %}
+      {% set ev = r.inputs.get('ev_charge_kw',0) | float(0) %}
       {% set charge = r.expected.battery_charge_kw | float(0) %}
       {% set discharge = r.expected.battery_discharge_kw | float(0) %}
       {% set imp = r.expected.grid_import_kw | float(0) %}
