@@ -42,6 +42,7 @@
 
 #### Fixed
 * 'dict object' error for ev_charge_kw in mini forecast card fixed
+* Added missing sensor.inverter_daily_pv_generation calculation for FoxESS inverters
 
 </details>
 
