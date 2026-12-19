@@ -31,7 +31,7 @@
 * Emergency Alerting System for notification of critical issues
 * Added support for tiered exports in "Other/DIY" plans
  
-#### Changed
+### Changed
 * max_sub_interval changed from 5 mins to 30 seconds for the following entities:
   * sensor.imported_energy_total
   * sensor.exported_energy_total
@@ -40,7 +40,7 @@
   * sensor.battery_discharge_energy_total
 * Flexible Load Scheduler - ability to clear failed runs
 
-#### Fixed
+### Fixed
 * 'dict object' error for ev_charge_kw in mini forecast card fixed
 * Added missing sensor.inverter_daily_pv_generation calculation for FoxESS inverters
 * Added a floor of zero for FoxESS inverter_pv_power, so solar performance card will display correctly
@@ -90,13 +90,13 @@
 * Extra entity to track second purchase date
 * Net_monthly cost and profit entities
 * Additional battery support, for second inverter with a battery connected
-#### Changed
+### Changed
 * Removed Goodwe firmware update from being queried as it is not consistently supported over model type
 * Moved Update Available markdown card to be directly under Update Result entity card
 * Removed additional battery discharge card for PV Dashboard; not required
 * ApexCharts no longer installed through Marketplace, but manually.
 * Downgraded ApexCharts to 2.1.2 to meet licensing requirements (2.1.2 is MIT Licensed)
-#### Fixed
+### Fixed
 * Added sensor.energy_manager_changelog to recorder exclusion
 * AlphaESS script update
   * PV not displaying if using secondary modbus PV address
