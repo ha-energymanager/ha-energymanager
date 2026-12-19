@@ -2506,7 +2506,7 @@ script:
               {% set real_ap = ap * (10 ** ap_sf) %}
               {{ (real_ap + batt  + additional) | round(0) }}
             {% elif brand == 'foxess' %}
-              {{ (fox_solar_w | float(0) + additional) | round(0) if is_number(fox_solar_w) else 'unknown' }}
+              {{ ([0, (fox_solar_w | float(0)) + additional] | max) | round(0) }}
             {% else %}
               {{ additional | round(0) }}
             {% endif %}
