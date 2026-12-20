@@ -45,6 +45,7 @@
 * Added missing sensor.inverter_daily_pv_generation calculation for FoxESS inverters
 * Added a floor of zero for FoxESS inverter_pv_power, so solar performance card will display correctly
 * 'Must run' not always forced to run for flexible load scheduler
+* Sungrow battery level is now normalised to be like other brands
 
 </details>
 
