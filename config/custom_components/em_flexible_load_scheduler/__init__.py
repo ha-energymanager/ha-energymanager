@@ -28,7 +28,7 @@ from homeassistant.helpers.storage import Store
 
 from .automation_filter import AUTOMATION_EXCLUSIONS, excluded
 from .planner import (
-    SOURCES, BLOCKED_WARNING, UNVERIFIED_WARNING, assess_must_window, covers_window,
+    SOURCES, BLOCKED_WARNING, UNVERIFIED_WARNING, UNCONFIRMED_WARNING, assess_must_window, covers_window,
     edit_impact, indicative_window, must_run, nonnegative, overlaps, preference_warning, read_forecast, recommend, replay,
 )
 
@@ -1350,8 +1350,11 @@ class Scheduler:
             predictions[entry["id"]] = prediction
             if not intervals:
                 prediction["status"] = "no_forecast"
-                continue
+                if not must_run(item):
+                    continue
             last_day = datetime.fromtimestamp(horizon, zone).date()
+            if must_run(item):
+                last_day = max(last_day, next_day)
             day = next_day
             while day <= last_day:
                 if day.weekday() in rule["days"]:
@@ -1359,11 +1362,11 @@ class Scheduler:
                     if opening is None or closing is None or closing - opening < item["duration"]:
                         if day == next_day:
                             prediction["status"] = "invalid_window"
-                    elif max(opening, now) + item["duration"] <= min(closing, horizon):
+                    elif max(opening, now) + item["duration"] <= (closing if must_run(item) else min(closing, horizon)):
                         child_id = str(uuid5(UUID(entry["id"]), day.isoformat()))
                         candidate = dict(item, id=child_id, repeat_id=entry["id"],
                                          run_date=day.isoformat(), earliest=int(opening),
-                                         deadline=int(min(closing, horizon)))
+                                         deadline=int(closing if must_run(item) else min(closing, horizon)))
                         candidates_by_day.setdefault(day, []).append(candidate)
                         if day == next_day:
                             prediction["status"] = "waiting" if closing <= horizon else "partial_forecast"
@@ -1412,10 +1415,7 @@ class Scheduler:
                             "start": fallback,
                             "verified": False,
                             "indicative": True,
-                            "warning": (
-                                "Must run — the preferred energy source may not fully support this workload. "
-                                "Additional battery or grid energy may be required."
-                            ),
+                            "warning": assessment["warning"] or UNCONFIRMED_WARNING,
                         }
                         break
                 
@@ -1532,8 +1532,7 @@ class Scheduler:
             elif must_run(job):
                 assessment = await assess(job, now, others)
                 if assessment["blocked"]:
-                    set_must_failure(job, "Could not start the fixed Must run without violating known constraints.",
-                                     assessment["warning"])
+                    set_must_failure(job, assessment["warning"])
                     continue
                 job["source_warning"] = assessment["warning"]
             self.mark_start(job, now, dispatch, "Starting at the approved fixed time.")
@@ -1553,8 +1552,7 @@ class Scheduler:
                 continue
             assessment = await assess(job, now, reserved)
             if assessment["blocked"]:
-                set_must_failure(job, "Could not start Must run by the deadline without violating known constraints.",
-                                 assessment["warning"])
+                set_must_failure(job, assessment["warning"])
                 continue
             job["source_warning"] = assessment["warning"]
             self.mark_start(job, now, dispatch, "Must run: latest start reached.")
@@ -1563,14 +1561,15 @@ class Scheduler:
         due = sorted((job for job in unplanned if job["status"] in PENDING and must_run(job)
                       and job["start"] is not None and job.get("earliest", now) <= now
                       and 0 <= now - job["start"] <= START_GRACE
-                      and self.daily_window_allows(job, now, 10)
-                      and (not intervals or intervals[0]["begin"] > job["start"])),
+                      and self.latest_start(job, now, 10) is not None
+                      and now <= self.latest_start(job, now, 10) + START_GRACE
+                      and self.daily_window_allows(job, now, 10)),
                      key=lambda job: (job["start"], job["id"]))
         for job in due:
             assessment = await assess(job, now, reserved)
             if not assessment["blocked"]:
                 job["source_warning"] = assessment["warning"]
-                self.mark_start(job, now, dispatch, "Must run: approved start reached; forecast coverage incomplete.")
+                self.mark_start(job, now, dispatch, "Must run: scheduled start reached.")
                 reserved.append(self.reservation(job))
 
         unplanned = [job for job in unplanned if job["status"] in PENDING]
@@ -1617,10 +1616,20 @@ class Scheduler:
                            indicative=bool(start is not None and plan.get("indicative")),
                            note="" if start is not None else "Waiting for a suitable time.")
                 remaining.append(start if start is not None else max(now, latest) + 1)
-            elif now >= latest:
+            elif latest is None or now >= latest:
                 if must_run(job):
-                    set_must_failure(job, "Could not start Must run by the deadline without violating known constraints.",
-                                     BLOCKED_WARNING)
+                    if latest is None or now - latest > START_GRACE:
+                        set_must_failure(job, "Home Assistant missed the latest start time.")
+                    elif now < job.get("earliest", now) or not self.daily_window_allows(job, now, 10):
+                        set_must_failure(job, "The permitted operating window has ended.")
+                    else:
+                        assessment = await assess(job, now, reserved)
+                        if assessment["blocked"]:
+                            set_must_failure(job, assessment["warning"])
+                        else:
+                            job["source_warning"] = assessment["warning"]
+                            self.mark_start(job, now, dispatch, "Must run: latest start reached.")
+                            reserved.append(self.reservation(job))
                 else:
                     job.update(status="skipped", note="No suitable window was available by the deadline.")
             elif start is not None:
@@ -1634,20 +1643,27 @@ class Scheduler:
                 if must_run(job):
                     job["source_warning"] = plan.get("warning", "")
                 remaining.append(start)
+                reserved.append(self.reservation(job))
             elif must_run(job):
                 fallback = None
-                if not intervals:
-                    candidates = {latest}
-                    for other in reserved:
-                        candidates.update((other["start"] - job["duration"], other["end"]))
-                    for candidate in sorted(candidates, reverse=True):
-                        if max(now, job.get("earliest", now)) <= candidate <= latest and candidate > now and self.daily_window_allows(job, candidate) and not overlaps(
-                                dict(job, start=candidate, end=candidate + job["duration"]), reserved):
-                            fallback = candidate
-                            break
-                job.update(start=fallback, status="delayed",
-                           note="Waiting for an updated forecast; Must run will be re-evaluated before the deadline.",
-                           source_warning=UNVERIFIED_WARNING if fallback is not None else BLOCKED_WARNING)
+                candidates = {latest}
+                for other in reserved:
+                    candidates.update((other["start"] - job["duration"], other["end"]))
+                for candidate in sorted(candidates, reverse=True):
+                    if max(now, job.get("earliest", now)) <= candidate <= latest and candidate > now and self.daily_window_allows(job, candidate) and not overlaps(
+                            dict(job, start=candidate, end=candidate + job["duration"]), reserved):
+                        fallback = candidate
+                        break
+                if fallback is not None:
+                    assessment = await assess(job, fallback, reserved)
+                    job.update(start=fallback, status="scheduled",
+                               note="Must run: fallback start reserved; the forecast may improve the start time.",
+                               indicative=True, source_warning=assessment["warning"] or UNCONFIRMED_WARNING)
+                    reserved.append(self.reservation(job))
+                else:
+                    job.update(start=None, status="delayed",
+                               note="Waiting for a time without an overlapping run using the same automation.",
+                               source_warning="")
                 remaining.append(fallback if fallback is not None else latest)
             else:
                 job.update(start=None, status="delayed", note="Waiting for a suitable window.")
