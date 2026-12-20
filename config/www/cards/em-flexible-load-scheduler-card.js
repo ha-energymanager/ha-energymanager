@@ -2048,8 +2048,18 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       summary.append(title, time, note);
       if (job.source_warning && !["cancelled", "skipped"].includes(job.status) && !job.cancel_requested) {
         const warning = document.createElement("div");
-        warning.className = "must-run-warning";
-        warning.textContent = "⚠ " + job.source_warning;
+        const informational = mustRun(job) && !["failed", "stop_failed"].includes(job.status);
+        warning.className = informational ? "must-run-info" : "must-run-warning";
+        if (informational) {
+          const icon = document.createElement("ha-icon");
+          icon.setAttribute("icon", "mdi:information-outline");
+          icon.setAttribute("aria-hidden", "true");
+          const message = document.createElement("span");
+          message.textContent = job.source_warning;
+          warning.append(icon, message);
+        } else {
+          warning.textContent = "⚠ " + job.source_warning;
+        }
         summary.append(warning);
       }
       if (job.status === "cancelled" && job.cancel_requested && !job.stop_automation) {
