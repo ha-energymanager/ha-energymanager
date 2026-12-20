@@ -1,5 +1,5 @@
 # em_scripts.yaml 
-# === ENERGY_MANAGER_SCRIPTS_START v2.1.0 ===
+# === ENERGY_MANAGER_SCRIPTS_START v2.2.0 ===
 script:
   switch_inverter_brand:
     alias: "Switch Inverter Brand"
