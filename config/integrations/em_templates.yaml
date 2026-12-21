@@ -1794,5 +1794,28 @@ template:
             {% else %}
               {{ this.attributes.get('baseline', 0) }}
             {% endif %}
+  - trigger:
+      - platform: event
+        event_type: em_tariff_simulator_result
+    sensor:
+      - name: EM Tariff Simulator Result
+        unique_id: em_tariff_simulator_result
+        state: "{{ trigger.event.data.payload.status }}"
+        attributes:
+          request_id: "{{ trigger.event.data.request_id }}"
+          payload: "{{ trigger.event.data.payload }}"
+  - trigger:
+      - platform: event
+        event_type: em_tariff_simulator_account
+    sensor:
+      - name: EM Tariff Simulator Account
+        unique_id: em_tariff_simulator_account
+        state: "{{ trigger.event.data.payload.status }}"
+        attributes:
+          request_id: "{{ trigger.event.data.request_id }}"
+          account: "{{ trigger.event.data.payload.account | default('') }}"
+          message: "{{ trigger.event.data.payload.message | default('') }}"
+          payload: "{{ trigger.event.data.payload }}"
+          coverage_json: "{{ trigger.event.data.payload | to_json }}"
 # === ENERGY_MANAGER_TEMPLATES_END ===
 
