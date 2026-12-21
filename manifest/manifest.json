@@ -116,11 +116,6 @@
       "new_in_version": "2.1.0",
       "description": "Solar Performace"
     },
-    "integrations/user_em_tariff_simulator.yaml": {
-      "action": "replace",
-      "new_in_version": "2.2.0",
-      "description": "Tariff Simulator"
-    },
     "sungrow_modbus.yaml.disabled": {
       "action": "replace",
       "description": "Sungrow modbus configuration",
