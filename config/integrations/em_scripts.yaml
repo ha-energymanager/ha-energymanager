@@ -3908,5 +3908,21 @@ script:
                 The reinstall could not be started.
                 {{ update_result.stderr | default('Check Home Assistant logs.') }}
               notification_id: "em_update_result"
-
+  em_tariff_simulator_publish:
+    mode: queued
+    sequence:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ payload.kind | default('job') == 'account' }}"
+            sequence:
+              - event: em_tariff_simulator_account
+                event_data:
+                  request_id: "{{ request_id }}"
+                  payload: "{{ payload }}"
+        default:
+          - event: em_tariff_simulator_result
+            event_data:
+              request_id: "{{ request_id }}"
+              payload: "{{ payload }}"
   # === ENERGY_MANAGER_SCRIPTS_END === 
