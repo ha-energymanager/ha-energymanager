@@ -919,6 +919,14 @@ views:
                       conditions:
                         - entity: input_boolean.other_free_1
                           state: "on"
+                        - entity: input_boolean.other_free_import_limit
+                          state: "on"
+                      row:
+                        entity: input_number.other_free_excess_tariff
+                    - type: conditional
+                      conditions:
+                        - entity: input_boolean.other_free_1
+                          state: "on"
                       row:
                         entity: input_boolean.other_free_1_restrict
                     - type: conditional
