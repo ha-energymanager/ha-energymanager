@@ -1072,7 +1072,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const netNote = document.createElement("p");
     netNote.className = "plan-note";
     netNote.textContent = "Estimated " + (row.net_cost_aud === 0 ? "net bill" : this.billType(row.net_cost_aud)) + " for this period";
-    top.append(net, netNote);
+    const estimateNotice = document.createElement("p");
+    estimateNotice.className = "plan-note";
+    estimateNotice.textContent = "Estimates rely on Home Assistant data, which may be incomplete or inaccurate. Use as a guide only; actual costs may differ. Not financial advice.";
+    top.append(net, netNote, estimateNotice);
 
     const bottom = document.createElement("div");
     bottom.className = "plan-bottom";
