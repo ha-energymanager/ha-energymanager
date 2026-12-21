@@ -468,7 +468,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       : "No five-minute data is available yet.";
     const historyStart = Date.parse(payload.history_start_utc);
     if (Number.isFinite(historyStart)) {
-      this.coverageNote.textContent += " Longer comparison periods will become available as your energy history grows, subject to data availability.";
+      this.coverageNote.textContent += " Comparisons use up to one year of history, subject to data availability and quality.";
     }
     this.setUsageLimit(payload.retry_at_utc);
     this.updateSeasonChoices();
@@ -893,6 +893,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const format = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
     const rankings = result.rankings;
     const duration = Date.parse(result.window_end_utc) - Date.parse(result.window_start_utc);
+    // Allow a one-hour daylight-saving change in a seven-day comparison.
     const shortComparison = duration > 0 && duration <= (7 * 24 + 1) * 3600000;
     const current = rankings.find(row => row.is_current);
     const currentCostLabel = this.currentPlanCostLabel(current, rankings);
