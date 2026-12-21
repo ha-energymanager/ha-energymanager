@@ -2215,8 +2215,8 @@ input_number:
     icon: mdi:home-import-outline
 
   other_free_excess_tariff:
-    name: "Excess import tariff (-1 = not set)"
-    min: -1
+    name: Excess import tariff
+    min: 0
     max: 1
     step: 0.00001
     mode: box

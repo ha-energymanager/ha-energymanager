@@ -244,7 +244,7 @@ input_number.other_export_3_kwh,0
 input_number.other_export_3_tariff,0
 input_number.other_free_1_battery_restrict_under,0
 input_number.other_free_kwh,0
-input_number.other_free_excess_tariff,-1
+input_number.other_free_excess_tariff,0
 input_number.other_offpeak_1_battery_restrict_under,0
 input_number.other_offpeak_2_battery_restrict_under,0
 input_number.other_offpeak_3_battery_restrict_under,0
