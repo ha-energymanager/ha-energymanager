@@ -2,7 +2,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   setConfig(config) {
     this.config = config;
     clearTimeout(this.accountTimer);
+    clearTimeout(this.coverageRefreshTimer);
     clearTimeout(this.usageTimer);
+    this.coveragePending = false;
+    this.coverageDueAt = 0;
     this.accountRequest = null;
     this.account = null;
     this.coverage = null;
@@ -30,6 +33,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         }
         * { box-sizing:border-box; }
         [hidden] { display:none !important; }
+        #quality-warning,.quality-warning { color:var(--sim-muted); font-size:.84rem; line-height:1.45; font-weight:400; padding:5px 0; }
+        #quality-warning[data-blocking="true"] { color:var(--warning-color,#e6a23c); border:1px solid currentColor; border-radius:8px; padding:10px; }
         h2,h3,h4,p,dl { margin:0; }
         .layout { width:min(1320px,calc(100% - 48px)); margin-inline:auto; padding:36px 0 28px; display:grid; gap:20px; }
         .hero h2 { font-size:clamp(1.8rem,3.2cqi,2.65rem); letter-spacing:-.044em; line-height:1.08; }
@@ -40,7 +45,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         form label, .field { min-width:0; display:grid; gap:5px; font-size:.87rem; font-weight:600; }
         .main-fields { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,.95fr) repeat(2,minmax(0,1fr)) auto;
           align-items:end; gap:12px; }
-        .fields, #season-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr)); gap:12px; }
+        .fields, #season-settings, #month-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr)); gap:12px; }
         input,select,button,.picker-toggle { font:inherit; color:inherit; }
         input:not([type=checkbox]),select,button,.picker-toggle {
           background:var(--sim-paper); padding:9px 11px; min-height:42px;
@@ -196,6 +201,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
                   <option value="last_6_months" data-premium>Last 6 months</option>
                   <option value="last_year" data-premium>Last year</option>
                   <option value="season" data-premium>Completed season</option>
+                  <option value="month" data-premium>Selected month</option>
                 </select>
               </label>
               <label>EV charging
@@ -214,6 +220,14 @@ class EnergyManagerTariffSimulator extends HTMLElement {
               </select></label>
               <label>Starting year<select name="season_year" disabled></select></label>
             </div>
+            <div id="month-settings" hidden>
+              <label>Month type<select name="month_basis" disabled>
+                <option value="calendar">Calendar month</option>
+                <option value="billing">Billing period</option>
+              </select></label>
+              <label>Month<select name="month" disabled></select></label>
+            </div>
+            <div id="quality-warning" role="status" hidden></div>
             <div class="fields" id="ev-settings" hidden>
               <label id="ev-power" hidden>EV charger limit (kW)
                 <input name="ev_power_kw" type="number" min="0.1" max="100" step="0.1" required disabled>
@@ -222,7 +236,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
             <small id="ev-note" hidden>Moves each day’s recorded EV charging into the selected local hours. The home battery does not supply the shifted EV load.</small>
             <div class="setup-note">
               <div id="account-status" role="status">Verifying simulator account…</div>
-              <button id="retry-coverage" type="button" hidden>Retry coverage check</button>
+              <button id="retry-coverage" type="button">Refresh data coverage</button>
               <div id="usage-note" role="status"></div>
               <div id="selection-hint" aria-live="polite">Loading tariff catalogue…</div>
             </div>
@@ -269,6 +283,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     for (const option of period.options) option.disabled = true;
     period.addEventListener("change", () => this.updateSeasonChoices());
     this.form.elements.season.addEventListener("change", () => this.updateSeasonChoices());
+    this.form.elements.season_year.addEventListener("change", () => this.updateSeasonChoices());
+    this.form.elements.month_basis.addEventListener("change", () => this.updateSeasonChoices());
+    this.form.elements.month.addEventListener("change", () => this.updateSeasonChoices());
     this.fields = [
       ["capacity_kwh", "Battery capacity (kWh)", "", "any", "input_number.battery_capacity"],
       ["charge_limit_w", "Charge limit (W)", "", 1, "input_number.inverter_max_charge_power"],
@@ -331,10 +348,15 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   connectedCallback() {
     this.observeLayout();
     this.placePlanSummary();
+    if (this._hass && this.form) this.checkAccount(this._hass);
   }
 
   disconnectedCallback() {
     this.resizeObserver?.disconnect();
+    clearTimeout(this.coverageRefreshTimer);
+    clearTimeout(this.accountTimer);
+    this.coveragePending = false;
+    this.accountRequest = null;
   }
 
   observeLayout() {
@@ -405,7 +427,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   checkAccount(hass) {
+    if (!this.isConnected) return;
     if (!this.accountRequest) {
+      this.requestCoverage(hass);
+      return;
+    }
+    if (!this.coveragePending && this.accountAnswered && Date.now() >= this.coverageDueAt &&
+        !this.busy && !document.hidden) {
       this.requestCoverage(hass);
       return;
     }
@@ -413,58 +441,84 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const attrs = sensor?.attributes;
     if (this.accountAnswered || attrs?.request_id !== this.accountRequest) return;
     this.accountAnswered = true;
+    this.coveragePending = false;
+    this.retryCoverage.disabled = false;
     clearTimeout(this.accountTimer);
+    this.scheduleCoverageRefresh();
     const payload = this.readResultPayload(attrs.coverage_json) ?? this.readResultPayload(attrs.payload);
     const tier = payload?.account || attrs.account;
     this.account = ["free", "premium"].includes(tier) ? tier : null;
     if (sensor.state !== "ok" || !this.account || !payload?.periods || typeof payload.periods !== "object") {
       this.coverage = null;
       for (const option of this.form.elements.period.options) option.disabled = true;
-      this.showCoverageError(payload?.message || attrs.message ||
-        "Home Assistant received the account reply without coverage. Check the simulator package and status workflow.");
+      this.showCoverageError(payload?.message === "Invalid API key." ? "Invalid API key." :
+        "The simulator could not confirm saved data coverage. Please try again later.");
       this.updateChoices();
       return;
     }
     this.coverage = payload;
     this.accountStatus.textContent = payload.quota_available === false
       ? "Could not check remaining runs. The server checks your limit when you submit." : "";
-    this.retryCoverage.hidden = payload.quota_available !== false;
+    this.retryCoverage.hidden = false;
     const format = this.tariffDateFormat({ dateStyle: "medium", timeStyle: "short" });
     const start = Date.parse(payload.data_start_utc);
     const end = Date.parse(payload.data_end_utc);
     this.coverageNote.textContent = Number.isFinite(start) && Number.isFinite(end)
       ? "Saved data covers " + format.format(start) + " to " + format.format(end) + "."
       : "No five-minute data is available yet.";
+    const historyStart = Date.parse(payload.history_start_utc);
+    if (Number.isFinite(historyStart)) {
+      this.coverageNote.textContent += " Longer comparison periods will become available as your energy history grows, subject to data availability.";
+    }
     this.setUsageLimit(payload.retry_at_utc);
     this.updateSeasonChoices();
   }
 
   requestCoverage(hass) {
+    if (!hass || !this.isConnected || this.coveragePending) return;
     clearTimeout(this.accountTimer);
+    clearTimeout(this.coverageRefreshTimer);
+    this.coveragePending = true;
     const requestId = "coverage-" + (globalThis.crypto?.randomUUID?.() ?? String(Date.now()));
     this.accountRequest = requestId;
     this.accountAnswered = false;
-    this.retryCoverage.hidden = true;
-    this.accountStatus.textContent = "Verifying simulator account…";
-    this.coverageNote.textContent = "Checking saved data…";
+    this.retryCoverage.hidden = false;
+    this.retryCoverage.disabled = true;
+    this.accountStatus.textContent = this.coverage ? "Refreshing saved data coverage…" : "Verifying simulator account…";
+    if (!this.coverage) this.coverageNote.textContent = "Checking saved data…";
     this.accountTimer = setTimeout(() => {
       if (this.accountRequest === requestId && !this.accountAnswered) {
-        this.showCoverageError("No account reply reached Home Assistant. Check the simulator status workflow and Node-RED.");
+        this.coveragePending = false;
+        this.showCoverageError("The simulator did not respond. Please try again later.");
+        this.scheduleCoverageRefresh();
       }
-    }, 15000);
+    }, 30000);
     hass.callApi("POST", "events/em_tariff_simulator_request", {
       operation: "account", request_id: requestId
     }).catch(() => {
       if (this.accountRequest !== requestId || this.accountAnswered) return;
       clearTimeout(this.accountTimer);
+      this.coveragePending = false;
       this.showCoverageError("Home Assistant could not send the account request.");
+      this.scheduleCoverageRefresh();
     });
+  }
+
+  scheduleCoverageRefresh() {
+    clearTimeout(this.coverageRefreshTimer);
+    this.coverageDueAt = Date.now() + 15 * 60 * 1000;
+    if (!this.isConnected) return;
+    this.coverageRefreshTimer = setTimeout(() => {
+      if (this.isConnected && !this.busy && !document.hidden) this.requestCoverage(this._hass);
+      else if (this.isConnected) this.scheduleCoverageRefresh();
+    }, 15 * 60 * 1000);
   }
 
   showCoverageError(message) {
     this.accountStatus.textContent = message;
-    this.coverageNote.textContent = "Saved data coverage is unavailable.";
+    this.coverageNote.textContent = this.coverage ? "Last saved coverage may be out of date." : "Saved data coverage is unavailable.";
     this.retryCoverage.hidden = false;
+    this.retryCoverage.disabled = false;
   }
 
   setUsageLimit(retryAt) {
@@ -480,7 +534,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
 
   updateSeasonChoices() {
     if (!this.coverage) return;
-    const { period, season, season_year: year } = this.form.elements;
+    const { period, season, season_year: year, month_basis: basis, month } = this.form.elements;
     const seasons = this.coverage.seasons ?? {};
     const seasonAvailable = Object.values(seasons).some(years => years.length);
     const reasons = new Map();
@@ -489,7 +543,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       const state = this.coverage.periods[option.value];
       const reason = option.value === "season"
         ? this.account !== "premium" ? "Premium only." :
-          seasonAvailable ? "" : "No completed season starting in 2027 or later is covered by your saved data."
+          seasonAvailable ? "" : this.coverage.simulator_reason || this.coverage.season_reason || "No completed season meets data-quality requirements."
         : state?.available ? "" : state?.reason || "Unavailable.";
       option.disabled = Boolean(reason);
       option.textContent = option.dataset.label + (reason ? " · " + reason : "");
@@ -520,10 +574,47 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       for (const choice of season.options) choice.disabled = !seasons[choice.value]?.length;
       if (season.selectedOptions[0]?.disabled) season.value = [...season.options].find(choice => !choice.disabled).value;
       const current = year.value;
-      const years = seasons[season.value].map(String);
-      year.replaceChildren(...years.map(value => new Option(value, value)));
-      year.value = years.includes(current) ? current : years[0];
+      const choices = this.coverage.season_quality?.[season.value];
+      const years = choices ? Object.keys(choices).sort((a,b)=>Number(b)-Number(a)) : seasons[season.value].map(String);
+      year.replaceChildren(...years.map(value => {
+        const label = season.value === "summer" ? value + "–" + (Number(value)+1) : value;
+        const q = choices?.[value];
+        const option = new Option(label + (q && !q.available ? " · " + q.reason : ""),value);
+        option.disabled = Boolean(q && !q.available);
+        return option;
+      }));
+      year.value = years.includes(current) && ![...year.options].find(o=>o.value===current)?.disabled ? current : [...year.options].find(o=>!o.disabled)?.value || "";
     }
+    const monthly = period.value === "month";
+    this.shadowRoot.querySelector("#month-settings").hidden = !monthly;
+    basis.disabled = month.disabled = !monthly;
+    let q = this.coverage.periods[period.value];
+    if (seasonal) q = this.coverage.season_quality?.[season.value]?.[year.value];
+    if (monthly) {
+      const months = this.coverage.months || {};
+      for(const option of basis.options) {
+        option.disabled = !months[option.value]?.some(m=>m.available);
+        option.textContent = option.value === "billing" ? "Billing period" + (!this.coverage.billing_day ? " · No billing day configured" : "") : "Calendar month";
+      }
+      if(basis.selectedOptions[0]?.disabled) basis.value = [...basis.options].find(o=>!o.disabled)?.value || "";
+      const selected = month.value;
+      const rows = months[basis.value] || [];
+      const fmt = this.tariffDateFormat({day:"numeric",month:"short",year:"numeric"});
+      month.replaceChildren(...rows.map(m=>{
+        const label = basis.value === "billing" ? fmt.format(new Date(m.start_utc)) + " – " + fmt.format(new Date(Date.parse(m.end_utc)-1)) : m.label;
+        const option = new Option(label + (!m.available ? " · " + m.reason : ""),m.key);
+        option.disabled = !m.available;
+        return option;
+      }));
+      month.value = rows.some(m=>m.key===selected && m.available) ? selected : rows.find(m=>m.available)?.key || "";
+      q = rows.find(m=>m.key===month.value);
+    }
+    this.periodEligible = Boolean(period.value && (q ? q.available : seasonal && year.value));
+    const warning = this.shadowRoot.querySelector("#quality-warning");
+    const warnings = q?.warnings || [];
+    warning.textContent = this.coverage.simulator_reason || (warnings.length ? "Data-quality notice: " + warnings.join(" ") : "");
+    warning.dataset.blocking = String(Boolean(this.coverage.simulator_reason));
+    warning.hidden = !warning.textContent;
     this.updateChoices();
   }
 
@@ -548,7 +639,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     } catch (error) {
       this.catalogueFailed = true;
       this.selectionHint.textContent = "";
-      this.status.textContent = error.message;
+      this.status.textContent = "Could not load the tariff catalogue. Please try again later.";
     } finally {
       this.catalogueLoading = false;
     }
@@ -591,7 +682,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       this.shadowRoot.querySelector("#tariff-selection").textContent =
         maximum ? checked + "/" + maximum + " selected" : "Account tier pending";
       const current = this.form.elements.current.value;
-      this.form.querySelector('button[type="submit"]').disabled = this.busy || this.usageBlocked || !checked || !current || !this.account || !this.coverage || !this.form.elements.period.value;
+      this.form.querySelector('button[type="submit"]').disabled = this.busy || this.usageBlocked || !checked || !current || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible;
       this.selectionHint.textContent = this.busy || !this.plans?.length ? "" :
         !current ? "Select your current tariff." :
           !checked ? "Choose at least one plan under Alternative tariffs." : "";
@@ -626,8 +717,17 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   async run(event) {
     event.preventDefault();
     const planIds = [...this.shadowRoot.querySelectorAll("#alternatives input:checked")].map(input => input.value);
-    if (this.busy || this.usageBlocked || !this.account || !this.coverage || !this.form.elements.period.value || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
+    if (this.busy || this.usageBlocked || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
     const values = new FormData(this.form);
+    // Do not submit a billing window different from the one displayed.
+    if (values.get("period") === "month" && values.get("month_basis") === "billing") {
+      const day = Number(this._hass?.states?.["input_number.billing_day"]?.state);
+      if (Number.isInteger(day) && day >= 1 && day <= 31 && day !== Number(this.coverage.billing_day)) {
+        this.requestCoverage(this._hass);
+        this.status.textContent = "Your billing day has changed. Please review the refreshed period and try again.";
+        return;
+      }
+    }
     const currentPlan = values.get("current");
     if (!currentPlan) {
       this.showResult({status: "error", message: "Select your current tariff."});
@@ -638,7 +738,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const randomBytes = crypto.getRandomValues(new Uint8Array(16));
     const hex = Array.from(randomBytes, byte => byte.toString(16).padStart(2, "0")).join("");
     // Home Assistant templates can coerce a digit-only string to an
-    // integer. Keep the prefix until Node-RED builds the queue API body.
+    // integer. Keep the prefix until the request is built.
     const requestId = "em-" + BigInt("0x" + hex).toString().padStart(39, "0");
     this.requestId = requestId;
     this.busy = true;
@@ -668,6 +768,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
           ...(values.get("period") === "season" ? {
             season: values.get("season"), season_year: Number(values.get("season_year"))
           } : {}),
+          ...(values.get("period") === "month" ? {
+            month: values.get("month"), month_basis: values.get("month_basis")
+          } : {}),
           ...(values.has("charging") ? { charging: {
             target_soc_pct: Number(values.get("target_soc_pct")),
             grid_import_limit_w: Number(values.get("grid_import_limit_w"))
@@ -679,7 +782,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       }
     } catch (error) {
       if (this.requestId === requestId && this.jobPhase === "submitting") {
-        this.showResult({status: "submit_unknown", message: error.message || "Submission could not be confirmed."});
+        this.showResult({status: "submit_unknown", message: "Submission could not be confirmed."});
       }
     }
   }
@@ -883,7 +986,16 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       chart.append(item);
     }
     grid.append(chart, panel);
-    out.append(heading, grid);
+    out.append(heading);
+    const warnings = result.data_quality?.warnings || [];
+    if(warnings.length) {
+      const warning = document.createElement("div");
+      warning.className = "quality-warning";
+      warning.setAttribute("role","status");
+      warning.textContent = "Data-quality notice: " + warnings.join(" ");
+      out.append(warning);
+    }
+    out.append(grid);
     this.resultGrid = grid;
     this.planPanel = panel;
     select(rankings[firstSelection], chart.querySelectorAll(".result")[firstSelection]);
@@ -1142,3 +1254,4 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 }
 customElements.define("em-tariff-simulator", EnergyManagerTariffSimulator);
+
