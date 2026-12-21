@@ -892,6 +892,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     }
     const format = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
     const rankings = result.rankings;
+    const duration = Date.parse(result.window_end_utc) - Date.parse(result.window_start_utc);
+    const shortComparison = duration > 0 && duration <= (7 * 24 + 1) * 3600000;
     const current = rankings.find(row => row.is_current);
     const currentCostLabel = this.currentPlanCostLabel(current, rankings);
     const savingsByPlan = rankings.map(row => this.savingsAgainstCurrent(row, current));
@@ -931,7 +933,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const select = (row, button) => {
       chart.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
       button.setAttribute("aria-pressed", "true");
-      panel.replaceChildren(...this.planSummary(row, rankings, format));
+      panel.replaceChildren(...this.planSummary(row, rankings, format, shortComparison));
       this.placePlanSummary();
     };
 
@@ -1046,7 +1048,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     return Math.max(0, Math.round((current.net_cost_aud - row.net_cost_aud) * 100) / 100);
   }
 
-  planSummary(row, rankings, currency) {
+  planSummary(row, rankings, currency, shortComparison = false) {
     const panel = this.planPanel;
     panel.classList.remove("credit", "cost", "neutral");
     panel.classList.add(this.billType(row.net_cost_aud));
@@ -1076,6 +1078,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     estimateNotice.className = "plan-note";
     estimateNotice.textContent = "Estimates rely on Home Assistant data, which may be incomplete or inaccurate. Use as a guide only; actual costs may differ. Not financial advice.";
     top.append(net, netNote, estimateNotice);
+    if (shortComparison && this.hasEndingSoc(row) && row.report) {
+      const socNote = document.createElement("p");
+      socNote.className = "plan-note";
+      socNote.textContent = "Short-period costs can differ because plans may finish with different battery levels. See the ending battery SOC in Energy flows and tariff rules.";
+      top.append(socNote);
+    }
 
     const bottom = document.createElement("div");
     bottom.className = "plan-bottom";
@@ -1141,7 +1149,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       totals.append(line);
     }
     bottom.append(totals);
-    if (row.report) bottom.append(this.planReport(row, currency));
+    if (row.report) bottom.append(this.planReport(row, currency, shortComparison));
     return [top, bottom];
   }
 
@@ -1172,7 +1180,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     }
   }
 
-  planReport(row, currency) {
+  hasEndingSoc(row) {
+    return Number.isFinite(row.ending_soc_pct) && row.ending_soc_pct >= 0 && row.ending_soc_pct <= 100;
+  }
+
+  planReport(row, currency, shortComparison = false) {
     const report = row.report;
     const number = new Intl.NumberFormat("en-AU", { maximumFractionDigits: 2 });
     const kwh = value => Number.isFinite(value) ? number.format(value) + " kWh" : null;
@@ -1195,6 +1207,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       ["Supply charge", Number.isFinite(report.supply_charge_aud) ? currency.format(report.supply_charge_aud) : null],
       ["Net cost", currency.format(row.net_cost_aud)]
     ]) if (value != null) show(totals, label + " · " + value);
+    if (shortComparison && this.hasEndingSoc(row)) {
+      const soc = new Intl.NumberFormat("en-AU", { maximumFractionDigits: 1 }).format(row.ending_soc_pct);
+      show(totals, "Battery SOC at end of period · " + soc + "%");
+    }
     const assumptions = document.createElement("ul");
     if (report.ev?.window) {
       show(assumptions, "EV charging · " + report.ev.window + " local · " + number.format(report.ev.limit_kw) + " kW charger limit");
