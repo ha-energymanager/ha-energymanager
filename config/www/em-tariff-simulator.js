@@ -736,7 +736,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   filterPlans(distributor) {
     this.distributor = distributor;
     const matching = this.catalogue.filter(plan => String(plan.dnsp).toLowerCase() === distributor.toLowerCase() &&
-      /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.json$/.test(plan.file));
+      /^(?:(?:NSW|ACT|VIC|QLD|SA|TAS)\/)?[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.json$/.test(plan.file) && !/\s/.test(plan.file));
     const currentLabel = this._hass.states["input_select.other_tariff_plan"]?.state;
     this.currentTariff = currentLabel;
     const current = matching.find(plan => plan.label === currentLabel);
