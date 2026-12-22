@@ -249,18 +249,19 @@ class EnergyManagerTariffSimulator extends HTMLElement {
             </details>
             <details id="battery-settings" class="settings">
               <summary class="settings-toggle">
-                <span>Battery and export settings</span><span id="settings-overview"></span>
+                <span>Solar, battery and export settings</span><span id="settings-overview"></span>
               </summary>
               <div class="settings-body">
                 <label>Battery export strategy<select name="reserve_strategy">
                   <option value="current">Use my Energy Manager settings</option>
-                  <option value="configured_reserves">Configured battery SOC limits</option>
+                  <option value="configured_reserves">Use my export cut-off settings</option>
                   <option value="maximum_safety">Dynamic reserve – Maximum safety</option>
                   <option value="balanced">Dynamic reserve – Balanced</option>
                   <option value="maximum_export">Dynamic reserve – Maximum export</option>
                 </select></label>
                 <small id="export-settings-summary">Reading Home Assistant export settings…</small>
                 <div class="fields" id="settings"></div>
+                <small id="solar-size-note">Solar size uses your existing generation pattern. Changes are estimates only and assume similar panel orientation and conditions.</small>
               </div>
             </details>
           </form>
@@ -303,6 +304,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     ];
     this.editedFields = new Set();
     const settings = this.shadowRoot.querySelector("#settings");
+    const solarLabel = document.createElement("label");
+    solarLabel.textContent = "Solar array size (kW)";
+    const solarInput = document.createElement("input");
+    Object.assign(solarInput, {name:"solar_array_kw",type:"number",min:0,max:100,step:0.1,required:true,disabled:true});
+    solarInput.addEventListener("input", () => this.editedFields.add("solar_array_kw"));
+    solarLabel.append(solarInput);
+    settings.append(solarLabel);
     for (const [name, title, value, step] of this.fields) {
       const label = document.createElement("label");
       label.textContent = title;
@@ -408,6 +416,18 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     return {dynamic_reserve:dynamic, strategy, periods};
   }
 
+  readSolarScenario() {
+    const input = this.form.elements.solar_array_kw;
+    const existing = this.solarReferenceKw;
+    if (!input || !Number.isFinite(existing) || existing < 0.1 || existing > 100) {
+      return this.editedFields?.has("solar_array_kw") ? null : undefined;
+    }
+    const simulated = input.value === "" ? NaN : Number(input.value);
+    if (!Number.isFinite(simulated) || simulated < 0 || simulated > 100) return null;
+    if (simulated === existing) return undefined;
+    return {existing_kw:existing,simulated_kw:simulated};
+  }
+
   updateSettingsOverview() {
     const value = Number(this.form.elements.capacity_kwh.value);
     const config = this.readExportSettings();
@@ -415,8 +435,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const strategy = !config ? "Export settings unavailable" :
       !config.periods.some(p => p.enabled) ? "Battery export off" :
       config.dynamic_reserve ? "Dynamic reserve · " + labels[config.strategy] : "Configured export reserves";
+    const solarInput = this.form.elements.solar_array_kw;
+    const solarSize = solarInput && !solarInput.disabled && solarInput.value !== "" ? Number(solarInput.value) : NaN;
     this.shadowRoot.querySelector("#settings-overview").textContent =
-      [value > 0 ? new Intl.NumberFormat("en-AU").format(value) + " kWh battery" : "", strategy].filter(Boolean).join(" · ");
+      [Number.isFinite(solarSize) ? new Intl.NumberFormat("en-AU").format(solarSize) + " kW solar" : "", value > 0 ? new Intl.NumberFormat("en-AU").format(value) + " kWh battery" : "", strategy].filter(Boolean).join(" · ");
     const summary = this.shadowRoot.querySelector("#export-settings-summary");
     if (summary) summary.textContent = config ?
       strategy + " · " + config.periods.map((p,i) => "Period " + (i+1) + ": " +
@@ -432,6 +454,19 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       const value = state(entity);
       return typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
     };
+    const actualSolar = numberState("input_number.solar_array_size");
+    const solarInput = this.form.elements.solar_array_kw;
+    if (solarInput) {
+      const available = Number.isFinite(actualSolar) && actualSolar >= 0.1 && actualSolar <= 100;
+      this.solarReferenceKw = available ? actualSolar : undefined;
+      solarInput.disabled = !available;
+      if (available && !this.editedFields.has("solar_array_kw")) solarInput.value = actualSolar;
+      else if (!available && !this.editedFields.has("solar_array_kw")) solarInput.value = "";
+      const solarNote = this.shadowRoot.querySelector("#solar-size-note");
+      if (solarNote) solarNote.textContent = available
+        ? "Current array: " + new Intl.NumberFormat("en-AU").format(actualSolar) + " kW. Changes scale recorded generation and forecasts, assuming similar panel orientation and conditions."
+        : "Solar size modelling needs an existing solar array with a known capacity.";
+    }
     const socFloors = [
       numberState("input_number.inverter_min_soc"),
       numberState("input_number.inverter_reserved_soc_backup")
@@ -784,6 +819,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       return;
     }
     const battery = Object.fromEntries(this.fields.slice(0, 6).map(([name]) => [name, Number(values.get(name))]));
+    const solar = this.readSolarScenario();
+    if (solar === null) {
+      this.shadowRoot.querySelector("#battery-settings").open = true;
+      this.showResult({status:"error",message:"Check your solar array size and try again."});
+      return;
+    }
     const exportSettings = this.readExportSettings();
     if (!exportSettings) {
       this.shadowRoot.querySelector("#battery-settings").open = true;
@@ -815,6 +856,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
           plan_ids: planIds, current_plan_id: currentPlan,
           response_format: "dashboard", catalogue_commit: this.catalogueCommit,
           scheduled_export: exportSettings.periods.some(p => p.enabled), export_settings: exportSettings, battery,
+          ...(solar ? {solar} : {}),
           ev: {
             mode: values.get("ev_mode"),
             ...(values.has("ev_power_kw") ? { power_kw: Number(values.get("ev_power_kw")),
@@ -1135,10 +1177,20 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     estimateNotice.className = "plan-note";
     estimateNotice.textContent = "Estimates rely on Home Assistant data, which may be incomplete or inaccurate. Use as a guide only; actual costs may differ. Not financial advice.";
     top.append(net, netNote);
+    if (row.report?.solar_scenario) {
+      const scenario = row.report.solar_scenario;
+      const number = new Intl.NumberFormat("en-AU", {maximumFractionDigits:2});
+      const solarNote = document.createElement("p");
+      solarNote.className = "plan-note";
+      solarNote.textContent = "Simulated solar array · " + number.format(scenario.existing_kw) + " → " +
+        number.format(scenario.simulated_kw) + " kW";
+      top.append(solarNote);
+    }
     if (row.is_current && Number.isFinite(row.recorded_net_cost_aud)) {
       const benchmark = document.createElement("p");
       benchmark.className = "plan-note";
-      benchmark.textContent = "Based on recorded grid flows · " + this.billLabel(row.recorded_net_cost_aud, currency);
+      benchmark.textContent = (row.report?.solar_scenario ? "Recorded grid flows (existing system) · " : "Based on recorded grid flows · ") +
+        this.billLabel(row.recorded_net_cost_aud, currency);
       top.append(benchmark);
     }
     top.append(estimateNotice);
@@ -1271,6 +1323,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       ["Supply charge", Number.isFinite(report.supply_charge_aud) ? currency.format(report.supply_charge_aud) : null],
       ["Net cost", currency.format(row.net_cost_aud)]
     ]) if (value != null) show(totals, label + " · " + value);
+    if (report.solar_scenario) {
+      show(totals, "Recorded solar generation (existing system) · " + kwh(report.solar_scenario.recorded_solar_kwh));
+    }
+    const energyAdjustment = report.energy_balance_adjustment?.unavailable_solar_kwh;
+    if (Number.isFinite(energyAdjustment) && energyAdjustment > 0) {
+      show(totals, "Estimated unavailable solar energy · " + kwh(energyAdjustment));
+    }
     if (shortComparison && this.hasEndingSoc(row)) {
       const soc = new Intl.NumberFormat("en-AU", { maximumFractionDigits: 1 }).format(row.ending_soc_pct);
       show(totals, "Battery SOC at end of period · " + soc + "%");
@@ -1286,7 +1345,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     show(assumptions, "Grid charging to peak · " + (report.policy?.grid_charge_to_peak
       ? number.format(report.policy?.peak_target_soc_pct) + "% battery target" : "Off"));
     if (report.policy?.export_reserve_strategy) {
-      const labels = {configured_reserves:"Configured export reserves",maximum_safety:"Dynamic reserve · Maximum safety",
+      const labels = {configured_reserves:"My export cut-off settings",maximum_safety:"Dynamic reserve · Maximum safety",
         balanced:"Dynamic reserve · Balanced",maximum_export:"Dynamic reserve · Maximum export"};
       show(assumptions, "Battery export · " + (report.policy.export_objective ?
         (labels[report.policy.export_reserve_strategy] ?? "Configured export reserves") : "Off"));
