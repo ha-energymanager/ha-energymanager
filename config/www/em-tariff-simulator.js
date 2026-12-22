@@ -254,7 +254,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
               <div class="settings-body">
                 <label>Battery export strategy<select name="reserve_strategy">
                   <option value="current">Use my Energy Manager settings</option>
-                  <option value="configured_reserves">Use my export cut-off settings</option>
                   <option value="maximum_safety">Dynamic reserve – Maximum safety</option>
                   <option value="balanced">Dynamic reserve – Balanced</option>
                   <option value="maximum_export">Dynamic reserve – Maximum export</option>
