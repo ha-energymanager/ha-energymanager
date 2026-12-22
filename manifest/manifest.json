@@ -69,7 +69,7 @@
         "TEMPLATES"
       ],
       "backup_current": true,
-      "new_in_version": "1.2.0",
+      "new_in_version": "2.2.0",
       "description": "Template sensors"
     },
     "integrations/em_helpers.yaml": {
