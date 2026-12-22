@@ -53,16 +53,17 @@ class EnergyManagerFileMerger:
 
     def create_backup(self, filepath: str, version: str, timestamp: str = None) -> str:
         if timestamp is None:
-            timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
         
         backup_name = f"{timestamp}_{version}"
         backup_path = os.path.join(self.backup_dir, backup_name)
         os.makedirs(backup_path, exist_ok=True)
         
-        filename = os.path.basename(filepath)
-        backup_filepath = os.path.join(backup_path, f"{filename}.bak")
-        
-        if os.path.exists(filepath):
+        # Mirror the original path so equally named files cannot overwrite one another.
+        relative_path = os.path.abspath(filepath).lstrip(os.sep)
+        backup_filepath = os.path.join(backup_path, relative_path + ".bak")
+        if os.path.exists(filepath) and not os.path.exists(backup_filepath):
+            os.makedirs(os.path.dirname(backup_filepath), exist_ok=True)
             shutil.copy2(filepath, backup_filepath)
             self.logger.info(f"Backed up {filepath} to {backup_filepath}")
         
@@ -243,8 +244,11 @@ class EnergyManagerFileMerger:
             backup_path = None
             for backup_dir in os.listdir(self.backup_dir):
                 if backup_version in backup_dir:
-                    filename = os.path.basename(filepath)
-                    potential_backup = os.path.join(self.backup_dir, backup_dir, f"{filename}.bak")
+                    relative_path = os.path.abspath(filepath).lstrip(os.sep)
+                    potential_backup = os.path.join(self.backup_dir, backup_dir, relative_path + ".bak")
+                    if not os.path.exists(potential_backup):
+                        # Read older basename-only backups as before.
+                        potential_backup = os.path.join(self.backup_dir, backup_dir, os.path.basename(filepath) + ".bak")
                     if os.path.exists(potential_backup):
                         backup_path = potential_backup
                         break
