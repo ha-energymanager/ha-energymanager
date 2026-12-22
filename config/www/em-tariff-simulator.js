@@ -1325,10 +1325,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     if (report.solar_scenario) {
       show(totals, "Recorded solar generation (existing system) · " + kwh(report.solar_scenario.recorded_solar_kwh));
     }
-    const energyAdjustment = report.energy_balance_adjustment?.unavailable_solar_kwh;
-    if (Number.isFinite(energyAdjustment) && energyAdjustment > 0) {
-      show(totals, "Estimated unavailable solar energy · " + kwh(energyAdjustment));
-    }
     if (shortComparison && this.hasEndingSoc(row)) {
       const soc = new Intl.NumberFormat("en-AU", { maximumFractionDigits: 1 }).format(row.ending_soc_pct);
       show(totals, "Battery SOC at end of period · " + soc + "%");
