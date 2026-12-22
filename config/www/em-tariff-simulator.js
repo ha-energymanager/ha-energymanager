@@ -252,9 +252,14 @@ class EnergyManagerTariffSimulator extends HTMLElement {
                 <span>Battery and export settings</span><span id="settings-overview"></span>
               </summary>
               <div class="settings-body">
-                <label>Export strategy<select name="objective">
-                  <option value="optimise_battery">Optimise battery</option><option value="maximise_profit">Maximise profit</option>
+                <label>Battery export strategy<select name="reserve_strategy">
+                  <option value="current">Use my Energy Manager settings</option>
+                  <option value="configured_reserves">Configured battery SOC limits</option>
+                  <option value="maximum_safety">Dynamic reserve – Maximum safety</option>
+                  <option value="balanced">Dynamic reserve – Balanced</option>
+                  <option value="maximum_export">Dynamic reserve – Maximum export</option>
                 </select></label>
+                <small id="export-settings-summary">Reading Home Assistant export settings…</small>
                 <div class="fields" id="settings"></div>
               </div>
             </details>
@@ -265,7 +270,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
             <div id="results"></div>
           </section>
           <aside class="estimate" aria-label="About this estimate">
-            <p><strong>This is an estimate, not financial advice.</strong> The simulator uses your recorded solar generation, household electricity use and EV charging where available, together with your battery and inverter settings. It models each tariff over the same period. When grid charging is enabled, it favours the cheapest available import rates for battery charging. The selected export strategy considers higher feed-in rates alongside household demand, battery limits and the energy your home may need later. Your actual bill may differ if your usage, solar generation, tariff rates or system behaviour change.</p>
+            <p><strong>This is an estimate, not financial advice.</strong> The simulator uses your recorded solar generation, household electricity use and EV charging where available, together with your battery and inverter settings. It models each tariff over the same period. When grid charging is enabled, it favours the cheapest available import rates for battery charging. Battery export is modelled using your export settings, selected reserve strategy, solar forecasts and historical household demand. Your actual bill may differ if your usage, solar generation, tariff rates or system behaviour change.</p>
           </aside>
         </div>
       </ha-card>`;
@@ -340,6 +345,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       if (settings.contains(event.target)) settings.open = true;
     }, true);
     this.form.addEventListener("input", () => this.updateSettingsOverview());
+    this.form.elements.reserve_strategy.addEventListener("change", () => this.updateSettingsOverview());
     this.updateSettingsOverview();
     this.observeLayout();
     if (this._hass) this.hass = this._hass;
@@ -367,11 +373,55 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.resizeObserver.observe(card);
   }
 
+  readExportSettings() {
+    const state = entity => this._hass?.states?.[entity]?.state;
+    const bool = entity => {
+      const value = state(entity);
+      return value === "on" ? true : value === "off" ? false : null;
+    };
+    const selected = this.form?.elements?.reserve_strategy?.value ?? "current";
+    const strategies = ["maximum_safety","balanced","maximum_export"];
+    let dynamic, strategy;
+    if (selected === "current") {
+      dynamic = bool("input_boolean.dynamic_reserve");
+      if (dynamic === null) return null;
+      const rawStrategy = state("input_select.dynamic_reserve_strategy");
+      strategy = strategies.includes(rawStrategy) ? rawStrategy : null;
+    } else if (selected === "configured_reserves") {
+      dynamic = false;
+      strategy = null;
+    } else if (strategies.includes(selected)) {
+      dynamic = true;
+      strategy = selected;
+    } else return null;
+    if (dynamic && !strategy) return null;
+    const periods = [];
+    for (let i = 1; i <= 3; i++) {
+      const enabled = bool("input_boolean.other_export_" + i + "_export");
+      if (enabled === null) return null;
+      const raw = state("input_number.other_export_" + i + "_battery_limit");
+      const value = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+      const reserve = Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+      if (enabled && !dynamic && reserve === null) return null;
+      periods.push({enabled, reserve_soc_pct:reserve});
+    }
+    return {dynamic_reserve:dynamic, strategy, periods};
+  }
+
   updateSettingsOverview() {
     const value = Number(this.form.elements.capacity_kwh.value);
-    const strategy = this.form.elements.objective.selectedOptions[0]?.textContent;
+    const config = this.readExportSettings();
+    const labels = {maximum_safety:"Maximum safety", balanced:"Balanced", maximum_export:"Maximum export"};
+    const strategy = !config ? "Export settings unavailable" :
+      !config.periods.some(p => p.enabled) ? "Battery export off" :
+      config.dynamic_reserve ? "Dynamic reserve · " + labels[config.strategy] : "Configured export reserves";
     this.shadowRoot.querySelector("#settings-overview").textContent =
       [value > 0 ? new Intl.NumberFormat("en-AU").format(value) + " kWh battery" : "", strategy].filter(Boolean).join(" · ");
+    const summary = this.shadowRoot.querySelector("#export-settings-summary");
+    if (summary) summary.textContent = config ?
+      strategy + " · " + config.periods.map((p,i) => "Period " + (i+1) + ": " +
+        (!p.enabled ? "off" : config.dynamic_reserve ? "dynamic" : p.reserve_soc_pct + "% SOC")).join(" · ") :
+      "Check your battery export switches, SOC limits and dynamic reserve settings in Home Assistant.";
   }
 
   set hass(hass) {
@@ -734,6 +784,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       return;
     }
     const battery = Object.fromEntries(this.fields.slice(0, 6).map(([name]) => [name, Number(values.get(name))]));
+    const exportSettings = this.readExportSettings();
+    if (!exportSettings) {
+      this.shadowRoot.querySelector("#battery-settings").open = true;
+      this.showResult({status:"error", message:"Check your Home Assistant battery export settings and try again."});
+      return;
+    }
     this.jobId = null;
     const randomBytes = crypto.getRandomValues(new Uint8Array(16));
     const hex = Array.from(randomBytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -758,7 +814,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         request: {
           plan_ids: planIds, current_plan_id: currentPlan,
           response_format: "dashboard", catalogue_commit: this.catalogueCommit,
-          scheduled_export: true, export_objective: values.get("objective"), battery,
+          scheduled_export: exportSettings.periods.some(p => p.enabled), export_settings: exportSettings, battery,
           ev: {
             mode: values.get("ev_mode"),
             ...(values.has("ev_power_kw") ? { power_kw: Number(values.get("ev_power_kw")),
@@ -1078,7 +1134,14 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const estimateNotice = document.createElement("p");
     estimateNotice.className = "plan-note";
     estimateNotice.textContent = "Estimates rely on Home Assistant data, which may be incomplete or inaccurate. Use as a guide only; actual costs may differ. Not financial advice.";
-    top.append(net, netNote, estimateNotice);
+    top.append(net, netNote);
+    if (row.is_current && Number.isFinite(row.recorded_net_cost_aud)) {
+      const benchmark = document.createElement("p");
+      benchmark.className = "plan-note";
+      benchmark.textContent = "Based on recorded grid flows · " + this.billLabel(row.recorded_net_cost_aud, currency);
+      top.append(benchmark);
+    }
+    top.append(estimateNotice);
     if (shortComparison && this.hasEndingSoc(row) && row.report) {
       const socNote = document.createElement("p");
       socNote.className = "plan-note";
@@ -1222,8 +1285,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     show(assumptions, "Supply charge · " + currency.format(report.daily_supply_charge_aud) + " per day");
     show(assumptions, "Grid charging to peak · " + (report.policy?.grid_charge_to_peak
       ? number.format(report.policy?.peak_target_soc_pct) + "% battery target" : "Off"));
-    if (report.policy?.export_objective) show(assumptions, "Export strategy · " +
-      (report.policy?.export_objective === "maximise_profit" ? "Maximise profit" : "Optimise battery"));
+    if (report.policy?.export_reserve_strategy) {
+      const labels = {configured_reserves:"Configured export reserves",maximum_safety:"Dynamic reserve · Maximum safety",
+        balanced:"Dynamic reserve · Balanced",maximum_export:"Dynamic reserve · Maximum export"};
+      show(assumptions, "Battery export · " + (report.policy.export_objective ?
+        (labels[report.policy.export_reserve_strategy] ?? "Configured export reserves") : "Off"));
+    }
     show(assumptions, number.format(row.intervals_compared) + " five-minute intervals compared · " +
       number.format(report.estimated_intervals) + " estimated");
     const tz = row.forecast_coverage?.tariff_timezone;
@@ -1239,7 +1306,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         band.mode === "tiered" ? " · " + kwh(band.allowance_kwh) +
           (band.reset === "local_day" ? " per day" : " per day averaged over the billing period") +
           ", then " + rate(band.excess_rate) : "";
-      show(assumptions, "Export · " + time(band) + " · " + rate(band.rate) + cap);
+      const batteryRule = band.battery_export_enabled === false ? " · Battery export off" :
+        band.battery_export_enabled === true ? " · " +
+          (band.configured_export_reserve_pct != null ? number.format(band.configured_export_reserve_pct) + "% export SOC reserve" :
+            "Dynamic reserve") : "";
+      show(assumptions, "Export · " + time(band) + " · " + rate(band.rate) + cap + batteryRule);
     }
     details.append(summary, totals, assumptions);
     return details;
