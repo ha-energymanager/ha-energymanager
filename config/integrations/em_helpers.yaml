@@ -2310,6 +2310,13 @@ input_text:
     min: 0
     max: 255
     mode: text
+
+  postcode:
+    name: Postcode
+    min: 4
+    max: 4
+    pattern: '^\d{4}$'
+    mode: text
     
   energymanager_key:
     name: EnergyManager Key
