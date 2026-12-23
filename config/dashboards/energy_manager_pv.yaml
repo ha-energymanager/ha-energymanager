@@ -34,7 +34,7 @@ views:
                   All configurations are performed on the [Settings tab](/energy-pv/em-settings).
 
 
-                  This current page is only used by Amber Electric, LocalVolts, Globird and Flow Power providers.
+                  This current page is only used by Amber Electric, LocalVolts, GloBird and Flow Power providers.
   - type: sections
     title: Settings
     path: em-settings
@@ -196,7 +196,7 @@ views:
                   **Flow Power**: Dynamic reserve will override your **Peak reserve** settings and will work out its own reserve each night.
 
 
-                  **Glowbird**: Dynamic reserve will override both your **Peak export reserve** and your **Other export reserve** settings and will work out its own reserve each night.
+                  **GloBird**: Dynamic reserve will override both your **Peak export reserve** and your **Other export reserve** settings and will work out its own reserve each night.
 
 
                   **Other**: Dynamic reserve will override your **Peak export reserve** settings and will work out its own reserve each night.  Ensure that you allow export from the battery during the periods that you want included in the dynamic reserve.
@@ -254,7 +254,7 @@ views:
                   pulled during integration initialisation.
 
 
-                  **Flow Power** & **Globird:** You do not need an API key for Flow Power or Globird.
+                  **Flow Power** & **GloBird:** You do not need an API key for Flow Power or GloBird.
 
 
                   **Other:** You can add tariff information for many other electricity providers. No electricity provider APIs are supported with this selection.
