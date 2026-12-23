@@ -1,7 +1,7 @@
 
-# Migrating Energy Manager to GitHub updater for v2.0.0
+# Migrating Energy Manager to GitHub updater for v2.0.0+
 
-Energy Manager v2.0.0 introduces a new GitHub-based installation and update system, replacing the previous update server method.
+Energy Manager v2.0.0+ introduces a new GitHub-based installation and update system, replacing the previous update server method.
 
 If you are running an older version of Energy Manager, you only need to run a one-time migration. After that, updates can be installed directly from your existing **Energy Manager Updates** section in Home Assistant.
 
