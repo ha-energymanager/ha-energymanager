@@ -43,7 +43,7 @@ rest_command:
     payload: "{\"source\":\"dashboard\"}"
 # === ENERGY_MANAGER_SHELL_COMMANDS_END ===
 
-# === ENERGY_MANAGER_SENSORS_START v2.0.0 ===
+# === ENERGY_MANAGER_SENSORS_START v2.2.0 ===
 sensor:
   - platform: integration
     source: sensor.inverter_import_power
@@ -53,7 +53,7 @@ sensor:
     unit_time: h
     method: left
     max_sub_interval:
-      minutes: 5
+      seconds: 30
 
   - platform: integration
     source: sensor.inverter_export_power
@@ -63,7 +63,7 @@ sensor:
     unit_time: h
     method: left
     max_sub_interval:
-      minutes: 5
+      seconds: 30
 
   - platform: integration
     source: sensor.inverter_pv_power
@@ -73,27 +73,27 @@ sensor:
     unit_prefix: k
     unit_time: h
     max_sub_interval:
-      minutes: 5
+      seconds: 30
 
   - platform: integration
     source: sensor.inverter_battery_charging_power
     name: "Battery Charging Total"
-    unique_id: batt_charge_energy_total
+    unique_id: battery_charge_energy_total
     unit_prefix: k
     unit_time: h
     method: left
     max_sub_interval:
-      minutes: 5
+      seconds: 30
 
   - platform: integration
     source: sensor.inverter_battery_discharging_power
     name: "Battery Discharging Total"
-    unique_id: batt_discharge_energy_total
+    unique_id: battery_discharge_energy_total
     unit_prefix: k
     unit_time: h
     method: left
     max_sub_interval:
-      minutes: 5
+      seconds: 30
 
   - platform: integration
     source: sensor.inverter_load_power
@@ -102,6 +102,8 @@ sensor:
     unit_prefix: k
     round: 2
     method: left
+    max_sub_interval:
+      seconds: 30
 
   - platform: integration
     source: sensor.house_power_from_battery
@@ -158,6 +160,17 @@ sensor:
     max_sub_interval:
       minutes: 1
 
+  - platform: integration
+    source: sensor.ev_charging_power
+    name: "EV Charging Energy"
+    unique_id: ev_charging_energy
+    unit_prefix: k
+    unit_time: h
+    method: left
+    round: 3
+    max_sub_interval:
+      seconds: 1
+
 command_line:
   - sensor:
       name: "Energy Manager Current Version"
@@ -211,6 +224,51 @@ command_line:
 
 # === ENERGY_MANAGER_UPDATE_INPUTS_START v2.1.0 ===
 input_select:
+  other_export_1_limit_type:
+    name: "Export #1 Restriction"
+    options:
+      - none
+      - fixed
+      - tiered
+    icon: mdi:format-list-bulleted
+
+  other_export_1_limit_reset:
+    name: "Export #1 Allowance Reset"
+    options:
+      - Per Day
+      - Per Day (Monthly Average)
+    icon: mdi:calendar-refresh
+
+  other_export_2_limit_type:
+    name: "Export #2 Restriction"
+    options:
+      - none
+      - fixed
+      - tiered
+    icon: mdi:format-list-bulleted
+
+  other_export_2_limit_reset:
+    name: "Export #2 Allowance Reset"
+    options:
+      - Per Day
+      - Per Day (Monthly Average)
+    icon: mdi:calendar-refresh
+
+  other_export_3_limit_type:
+    name: "Export #3 Restriction"
+    options:
+      - none
+      - fixed
+      - tiered
+    icon: mdi:format-list-bulleted
+
+  other_export_3_limit_reset:
+    name: "Export #3 Allowance Reset"
+    options:
+      - Per Day
+      - Per Day (Monthly Average)
+    icon: mdi:calendar-refresh
+
   inverter_brand:
     name: Inverter Brand
     icon: mdi:form-select
@@ -744,6 +802,33 @@ input_button:
     icon: mdi:restore
 
 input_number:
+  other_export_1_excess_tariff:
+    name: "Export #1 Excess Tariff"
+    min: -1
+    max: 1
+    step: 0.001
+    mode: box
+    unit_of_measurement: "$/kWh"
+    icon: mdi:currency-usd
+
+  other_export_2_excess_tariff:
+    name: "Export #2 Excess Tariff"
+    min: -1
+    max: 1
+    step: 0.001
+    mode: box
+    unit_of_measurement: "$/kWh"
+    icon: mdi:currency-usd
+
+  other_export_3_excess_tariff:
+    name: "Export #3 Excess Tariff"
+    min: -1
+    max: 1
+    step: 0.001
+    mode: box
+    unit_of_measurement: "$/kWh"
+    icon: mdi:currency-usd
+
   inverter_import_limit:
     name: Inverter Size
     icon: mdi:home-import-outline
@@ -2129,6 +2214,15 @@ input_number:
     unit_of_measurement: kWh
     icon: mdi:home-import-outline
 
+  other_free_excess_tariff:
+    name: Excess import tariff
+    min: 0
+    max: 1
+    step: 0.00001
+    mode: box
+    unit_of_measurement: "$/kWh"
+    icon: mdi:currency-usd
+
   other_free_1_battery_restrict_under:
     name: When Battery Under
     min: 0
@@ -2166,6 +2260,22 @@ input_number:
     icon: mdi:home-export-outline
 
 input_text:
+  em_other_export_interval:
+    name: "em other export interval"
+    max: 255
+
+  em_other_export_1_usage:
+    name: "em other export 1 usage"
+    max: 255
+
+  em_other_export_2_usage:
+    name: "em other export 2 usage"
+    max: 255
+
+  em_other_export_3_usage:
+    name: "em other export 3 usage"
+    max: 255
+
   amber_api_key:
     name: Amber API Key
     icon: mdi:shield-key-outline
@@ -2841,5 +2951,3 @@ template:
       %p') if s is defined else 'Unavailable' }}"
 
 # === ENERGY_MANAGER_UPDATE_INPUTS_END ===
-
-

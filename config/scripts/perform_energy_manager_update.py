@@ -367,7 +367,10 @@ def cleanup_old_backups():
             if os.path.isdir(item_path):
                 try:
                     date_part = item.split('_')[0] + '_' + item.split('_')[1]
-                    backup_date = datetime.strptime(date_part, '%Y-%m-%d_%H')
+                    try:
+                        backup_date = datetime.strptime(date_part, '%Y-%m-%d_%H-%M')
+                    except ValueError:
+                        backup_date = datetime.strptime(date_part, '%Y-%m-%d_%H')
                     
                     if backup_date < cutoff_date:
                         shutil.rmtree(item_path)

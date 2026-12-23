@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # License: https://polyformproject.org/licenses/noncommercial/1.0.0
 
-"""Per-user tab storage for Energy Manager layouts (schema v1)."""
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +17,6 @@ DEFAULT_COLUMNS = 3
 MAX_COLUMNS = 8
 DEFAULT_DEVICE_COLUMNS = {"tablet": 2, "mobile": 1}
 MAX_BYTES = 600_000
-SINGLE_COLUMN_MOBILE_TABS = {"primary", "inverter"}
 
 
 def default_tabs(root: Path | None = None) -> list[dict]:
@@ -51,6 +49,8 @@ def migrate_profiles(legacy: dict) -> list[dict]:
         v2 = profiles.get(key) if key in profiles else next(iter(profiles.values()))
     tabs.append({"id": "primary", "name": "Overview", "cards": v2.get("cards", {})})
     tabs.append({"id": "inverter", "name": "Inverter", "cards": (v1 or {}).get("cards", {})})
+    for tab in tabs:
+        tab["device_columns"] = {"tablet": DEFAULT_COLUMNS, "mobile": 1}
     skip = {id(p) for p in (v1, v2) if p is not None}
     for key, profile in profiles.items():
         if id(profile) in skip or (key == "everyday" and not profile.get("cards")):
@@ -64,27 +64,6 @@ def migrate_profiles(legacy: dict) -> list[dict]:
         used.add(tab_id)
         tabs.append({"id": tab_id, "name": profile.get("name", key), "cards": profile.get("cards", {})})
     return tabs
-
-
-def migrate_legacy_mobile(tabs: list[dict]) -> bool:
-    changed = False
-    for tab in tabs:
-        if tab["id"] not in SINGLE_COLUMN_MOBILE_TABS:
-            continue
-        columns = tab["device_columns"]
-        if columns["mobile"] != 1:
-            columns["mobile"] = 1
-            changed = True
-        positions = tab["device_layouts"].get("mobile", {})
-        if any(position["col"] != 0 for position in positions.values()):
-            ordered = sorted(positions.items(),
-                             key=lambda item: (item[1]["col"], item[1]["order"]))
-            tab["device_layouts"] = {**tab["device_layouts"], "mobile": {
-                card_id: {"col": 0, "order": order}
-                for order, (card_id, _) in enumerate(ordered)
-            }}
-            changed = True
-    return changed
 
 
 def validate_tabs(tabs: object, *, migration: bool = False) -> list[dict]:
@@ -121,17 +100,49 @@ def validate_tabs(tabs: object, *, migration: bool = False) -> list[dict]:
                 raise ValueError("Invalid device card collection")
             for card_id, position in positions.items():
                 if (not isinstance(card_id, str) or not 1 <= len(card_id) <= 120 or
-                        not isinstance(position, dict) or set(position) != {"col", "order"} or
+                        not isinstance(position, dict) or not {"col", "order"} <= set(position) or
+                        not set(position) <= {"col", "order", "span", "width"} or
+                        ("span" in position and (type(position["span"]) is not int or not 1 <= position["span"] <= MAX_COLUMNS)) or
+                        ("width" in position and (type(position["width"]) is not int or not 1 <= position["width"] <= 12)) or
                         type(position["col"]) is not int or not 0 <= position["col"] < MAX_COLUMNS or
                         type(position["order"]) is not int or not 0 <= position["order"] <= 1000):
                     raise ValueError("Invalid device card position")
-        # Retain positions outside the current device column count so increasing
-        # the count again can restore the original arrangement.
         for card in cards.values():
+            if "span" in card and (type(card["span"]) is not int or not 1 <= card["span"] <= MAX_COLUMNS):
+                raise ValueError("Invalid card span")
             if "col" in card:
                 col = card["col"]
                 if type(col) is not int or not 0 <= col < columns:
                     raise ValueError("Card column is outside the configured tab")
+        locked_positions = tab.get("locked_positions", {})
+        if not isinstance(locked_positions, dict) or not set(locked_positions) <= {"desktop", "tablet", "mobile"}:
+            raise ValueError("Invalid locked positions")
+        for positions in locked_positions.values():
+            if not isinstance(positions, dict) or len(positions) > 500:
+                raise ValueError("Invalid locked card collection")
+            for card_id, pin in positions.items():
+                if (not isinstance(card_id, str) or not 1 <= len(card_id) <= 120 or
+                        not isinstance(pin, dict) or set(pin) != {"col", "span", "width", "x", "y"} or
+                        any(type(pin[k]) is not int for k in pin) or
+                        not 0 <= pin["col"] < MAX_COLUMNS or not 1 <= pin["span"] <= MAX_COLUMNS or
+                        not 1 <= pin["width"] <= 12 or not 0 <= pin["x"] <= 11 or not 0 <= pin["y"] <= 1000000):
+                    raise ValueError("Invalid locked card position")
+        fractional_layouts = tab.get("fractional_layouts", {})
+        if not isinstance(fractional_layouts, dict) or not set(fractional_layouts) <= {"desktop", "tablet", "mobile"}:
+            raise ValueError("Invalid fractional layouts")
+        for positions in fractional_layouts.values():
+            if not isinstance(positions, dict) or len(positions) > 500:
+                raise ValueError("Invalid fractional card collection")
+            for card_id, position in positions.items():
+                if (not isinstance(card_id, str) or not 1 <= len(card_id) <= 120 or
+                        not isinstance(position, dict) or not {"x", "w", "y"} <= set(position) or
+                        not set(position) <= {"x", "w", "y", "normal", "h"} or
+                        ("h" in position and (type(position["h"]) is not int or not 40 <= position["h"] <= 10000)) or
+                        ("normal" in position and position["normal"] is not True) or
+                        any(type(position[k]) is not int for k in ("x", "w", "y")) or
+                        not 0 <= position["x"] < 96 or not 1 <= position["w"] <= 96 or
+                        position["x"] + position["w"] > 96 or not 0 <= position["y"] <= 1000000):
+                    raise ValueError("Invalid fractional card position")
         selected = tab.get("selected")
         if selected is not None:
             if (not isinstance(selected, list) or len(selected) > 500 or
@@ -142,7 +153,7 @@ def validate_tabs(tabs: object, *, migration: bool = False) -> list[dict]:
         ids.add(tid)
         result.append({"id": tid, "name": name.strip(), "columns": columns, "cards": cards,
                        "selected": selected, "device_columns": device_columns.copy(),
-                       "device_layouts": device_layouts})
+                       "device_layouts": device_layouts, "locked_positions": locked_positions, "fractional_layouts": fractional_layouts})
     if "primary" not in ids:
         raise ValueError("Primary tab must be retained")
     return result
@@ -174,11 +185,6 @@ async def user_state(hass, user_id: str) -> dict:
     if target.is_file():
         state = await asyncio.to_thread(read_json, target)
         state["tabs"] = validate_tabs(state["tabs"], migration=True)
-        if not state.get("mobile_legacy_migrated", False):
-            if migrate_legacy_mobile(state["tabs"]):
-                state["revision"] += 1
-            state["mobile_legacy_migrated"] = True
-            await asyncio.to_thread(atomic_write, target, state)
         return state
 
     tabs = default_tabs(root)
@@ -192,14 +198,11 @@ async def user_state(hass, user_id: str) -> dict:
                 legacy.get("profiles", {}).get("v1")):
             tabs[1]["cards"] = default_tabs(root)[1]["cards"]
         tabs = validate_tabs(tabs, migration=True)
-        migrate_legacy_mobile(tabs)
-        state = {"version": 1, "revision": 0, "tabs": tabs,
-                 "mobile_legacy_migrated": True}
+        state = {"version": 1, "revision": 0, "tabs": tabs}
         await asyncio.to_thread(atomic_write, target, state)
         await asyncio.to_thread(atomic_write, owner_path, {"user_id": user_id})
         return state
-    state = {"version": 1, "revision": 0, "tabs": tabs,
-             "mobile_legacy_migrated": True}
+    state = {"version": 1, "revision": 0, "tabs": tabs}
     await asyncio.to_thread(atomic_write, target, state)
     return state
 
@@ -231,9 +234,7 @@ async def ws_save_tabs(hass, connection, msg):
             tabs = validate_tabs(msg["tabs"], migration=len(state["tabs"]) > MAX_TABS)
             if len(state["tabs"]) > MAX_TABS and len(tabs) > len(state["tabs"]):
                 raise ValueError("Reduce tabs to eight before creating another")
-            migrate_legacy_mobile(tabs)
-            state = {"version": 1, "revision": state["revision"] + 1, "tabs": tabs,
-                     "mobile_legacy_migrated": True}
+            state = {"version": 1, "revision": state["revision"] + 1, "tabs": tabs}
             root = Path(hass.config.path(".energy_manager", "dashboard_tabs"))
             await asyncio.to_thread(atomic_write, root / f"{connection.user.id}.json", state)
         connection.send_result(msg["id"], state)

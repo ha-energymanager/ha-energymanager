@@ -168,6 +168,8 @@ UNVERIFIED_WARNING = ("Must run — the forecast does not cover the entire run. 
                       "the full energy mix and power limits cannot yet be verified.")
 BLOCKED_WARNING = ("Must run — the forecast power limits, battery reserve or another scheduled load "
                    "prevent a verified run at this time.")
+UNCONFIRMED_WARNING = ("Must run — the forecast could not confirm the energy mix or available power. "
+                       "Actual battery or grid use may differ from the forecast.")
 
 
 def covers_window(intervals, start, end):
@@ -372,7 +374,7 @@ def assess_must_window(intervals, job, reserved, capacity, charge_eff, discharge
         return {"blocked": True, "warning": "Must run — another run using the same automation overlaps this time."}
     result = replay(intervals, [*reserved, window], capacity, charge_eff, discharge_eff, report_job=job["id"])
     if result is None:
-        return {"blocked": True, "warning": BLOCKED_WARNING}
+        return {"blocked": False, "verified": False, "warning": UNCONFIRMED_WARNING}
     verified = covers_window(intervals, window["start"], window["end"])
     return {"blocked": False, "verified": verified,
             "warning": preference_warning(job, result["mix"]) if verified else UNVERIFIED_WARNING}

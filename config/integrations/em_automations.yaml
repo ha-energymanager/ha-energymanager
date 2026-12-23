@@ -728,6 +728,92 @@ automation:
                       {% set d = export_total_now - export_total_prev %}
                       {{ d if d > 0 else 0 }}
                     {% endif %}
+              - variables:
+                  export_interval_end: "{{ (as_timestamp(now()) | int // 300) * 300 }}"
+                  export_interval_start: "{{ export_interval_end | int - 300 }}"
+                  export_interval_local: "{{ as_local(as_datetime(export_interval_start | int)) }}"
+                  export_interval_day: "{{ (as_local(as_datetime(export_interval_start | int))).strftime('%Y-%m-%d') }}"
+                  export_interval_second: >-
+                    {% set t = as_local(as_datetime(export_interval_start | int)) %}
+                    {{ t.hour * 3600 + t.minute * 60 + t.second }}
+                  export_previous_sample: "{{ states('input_text.em_other_export_interval') | from_json({}) }}"
+                  export_measurement_valid: >-
+                    {{ export_previous_sample.get('end', 0) | int == export_interval_start | int
+                       and is_number(states('sensor.exported_energy_total'))
+                       and is_number(states('input_number.prev_exported_energy_total'))
+                       and export_total_now >= export_total_prev
+                       and export_total_prev > 0 }}
+                  export_billing_day: "{{ states('input_number.billing_day') | int(0) }}"
+                  export_billing_cycle: >-
+                    {% set d = as_local(as_datetime(export_interval_start | int)).date() %}
+                    {% set first = d.replace(day=1) %}
+                    {% set previous = (first - timedelta(days=1)).replace(day=1) %}
+                    {% set following = (first + timedelta(days=32)).replace(day=1) %}
+                    {% set after_following = (following + timedelta(days=32)).replace(day=1) %}
+                    {% set bill = export_billing_day | int(0) %}
+                    {% if 1 <= bill <= 31 %}
+                      {% set anchor = first.replace(day=[bill,(following-timedelta(days=1)).day]|min) %}
+                      {% set start = anchor if d >= anchor else previous.replace(day=[bill,(first-timedelta(days=1)).day]|min) %}
+                      {% set finish = following.replace(day=[bill,(after_following-timedelta(days=1)).day]|min) if d >= anchor else anchor %}
+                      {{ {'start':start.isoformat(),'end':finish.isoformat(),'days':(finish-start).days,'valid':true} }}
+                    {% else %}
+                      {{ {'start':export_interval_day,'end':export_interval_day,'days':0,'valid':false} }}
+                    {% endif %}
+                  export_accounting: >-
+                    {% set ns = namespace(records=[], profit=0, tiered=false, covered=0, enabled=true) %}
+                    {% set x = export_interval_second | int %}
+                    {% set measured = export_kwh_5m | float(0) %}
+                    {% for p in [1,2,3] %}
+                      {% set k = 'other_export_' ~ p %}
+                      {% set ns.enabled = ns.enabled and is_state('input_boolean.' ~ k, 'on') %}
+                      {% set enabled = ns.enabled %}
+                      {% set st = states('input_datetime.' ~ k ~ '_start') %}
+                      {% set en = states('input_datetime.' ~ k ~ '_end') %}
+                      {% set mode = states('input_select.' ~ k ~ '_limit_type') %}
+                      {% set reset = states('input_select.' ~ k ~ '_limit_reset') %}
+                      {% set monthly = mode == 'tiered' and reset == 'Per Day (Monthly Average)' %}
+                      {% set cycle_start = export_billing_cycle.start if monthly else export_interval_day %}
+                      {% set cycle_days = export_billing_cycle.days if monthly else 1 %}
+                      {% set reset_valid = (reset == 'Per Day' or (monthly and export_billing_cycle.valid)) %}
+                      {% set signature = st ~ '/' ~ en if enabled else 'off' %}
+                      {% set signature = signature ~ '/monthly/' ~ export_billing_day if monthly else signature %}
+                      {% set prev = states('input_text.em_other_export_' ~ p ~ '_usage') | from_json({}) %}
+                      {% set same = prev.get('day') == cycle_start and prev.get('sig') == signature %}
+                      {% set contiguous = prev.get('end', 0) | int == export_interval_start | int %}
+                      {% set used = prev.get('used', 0) | float(0) if same else 0 %}
+                      {% set primary = states('input_number.' ~ k ~ '_tariff') | float(0) %}
+                      {% set excess = states('input_number.' ~ k ~ '_excess_tariff') | float(0) %}
+                      {% set allowance = (states('input_number.' ~ k ~ '_kwh') | float(0)) * cycle_days %}
+                      {% set w = namespace(seconds=0, earlier=0) %}
+                      {% if enabled and st not in ['unknown','unavailable'] and en not in ['unknown','unavailable'] %}
+                        {% set ss = st.split(':') %}
+                        {% set ee = en.split(':') %}
+                        {% set lo = ss[0]|int * 3600 + ss[1]|int * 60 + ss[2]|int(0) %}
+                        {% set hi = ee[0]|int * 3600 + ee[1]|int * 60 + ee[2]|int(0) %}
+                        {% set windows = [[lo,hi]] if lo < hi else ([[0,86400]] if lo == hi and p == 1 else ([[0,hi],[lo,86400]] if lo > hi else [])) %}
+                        {% for window in windows %}
+                          {% set w.seconds = w.seconds + [0, ([x+300,window[1]]|min) - ([x,window[0]]|max)]|max %}
+                          {% set w.earlier = w.earlier + [0, ([x,window[1]]|min) - window[0]]|max %}
+                        {% endfor %}
+                      {% endif %}
+                      {% set complete = (prev.get('complete',false) and contiguous) if same else (export_interval_day == cycle_start and w.earlier == 0) %}
+                      {% if not export_measurement_valid and w.seconds > 0 %}
+                        {% set complete = false %}
+                      {% endif %}
+                      {% set energy = measured * w.seconds / 300 if export_measurement_valid else 0 %}
+                      {% if mode == 'tiered' and enabled %}
+                        {% set ns.tiered = true %}
+                        {% set primary_energy = [energy, [0,allowance-used]|max]|min if complete and reset_valid else 0 %}
+                        {% set ns.profit = ns.profit + primary_energy * primary + (energy-primary_energy)*excess %}
+                      {% else %}
+                        {% set ns.profit = ns.profit + energy * primary %}
+                      {% endif %}
+                      {% set ns.covered = ns.covered + w.seconds %}
+                      {% set ns.records = ns.records + [{'day':cycle_start,'sig':signature,'end':export_interval_end|int,'used':(used+energy)|round(6),'complete':complete}] %}
+                    {% endfor %}
+                    {{ {'records':ns.records,'profit':ns.profit,'tiered':ns.tiered,'covered':ns.covered} }}
+                  export_profit_actual: >-
+                    {{ export_accounting.profit if export_accounting.tiered and export_measurement_valid and export_accounting.covered <= 300 else (0 if export_accounting.tiered else export_kwh_5m * sell_price) }}
               - if:
                   - condition: template
                     value_template: >
@@ -910,7 +996,7 @@ automation:
                 data:
                   value: >-
                     {% set entity = 'input_number.electricity_export_profit_5_minutes' %}
-                    {% set actual = (export_kwh_5m * (sell_price)) | float(0) %}
+                    {% set actual = export_profit_actual | float(0) %}
                     {% set previous = states(entity) | float(0) %}
                     {% set step = state_attr(entity, 'step') | float(0.001) %}
                     {% set minimum = state_attr(entity, 'min') | float(0) %}
@@ -936,6 +1022,22 @@ automation:
                   entity_id: input_number.prev_exported_energy_total
                 data:
                   value: "{{ export_total_now }}"
+              - repeat:
+                  for_each: [1, 2, 3]
+                  sequence:
+                    - action: input_text.set_value
+                      target:
+                        entity_id: "input_text.em_other_export_{{ repeat.item }}_usage"
+                      data:
+                        value: "{{ export_accounting.records[repeat.item - 1] | to_json }}"
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.em_other_export_interval
+                data:
+                  value: >-
+                    {{ {'start':export_interval_start|int,'end':export_interval_end|int,
+                        'kwh':export_kwh_5m|float(0) if export_measurement_valid else none,
+                        'valid':export_measurement_valid} | to_json }}
   - id: "electricity_import_cost_monthly_reset"
     alias: "Electricity: Reset import Cost Monthly"
     trigger:

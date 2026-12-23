@@ -32,6 +32,12 @@ lovelace:
       icon: mdi:calendar-clock
       show_in_sidebar: true
       filename: dashboards/energy_manager_scheduler.yaml    
+    energy-comparison:
+      mode: yaml
+      title: "Tariff Simulator"
+      icon: mdi:cash-multiple
+      show_in_sidebar: true
+      filename: dashboards/energy_manager_tariffs.yaml
     grafana-energy:
       mode: yaml
       title: Grafana
@@ -74,6 +80,7 @@ recorder:
       - call_service
       - script_started
 
+em_alerts:
 em_dashboard_layout:
 em_flexible_load_scheduler: {}
 

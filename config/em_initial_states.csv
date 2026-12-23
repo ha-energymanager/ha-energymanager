@@ -244,6 +244,7 @@ input_number.other_export_3_kwh,0
 input_number.other_export_3_tariff,0
 input_number.other_free_1_battery_restrict_under,0
 input_number.other_free_kwh,0
+input_number.other_free_excess_tariff,0
 input_number.other_offpeak_1_battery_restrict_under,0
 input_number.other_offpeak_2_battery_restrict_under,0
 input_number.other_offpeak_3_battery_restrict_under,0
@@ -393,3 +394,12 @@ sensor.house_nighttime_power,0
 sensor.house_power_from_battery,0
 sensor.house_power_from_grid,0
 sensor.house_power_from_pv,0
+input_select.other_export_1_limit_type,none
+input_select.other_export_1_limit_reset,Per Day
+input_number.other_export_1_excess_tariff,0
+input_select.other_export_2_limit_type,none
+input_select.other_export_2_limit_reset,Per Day
+input_number.other_export_2_excess_tariff,0
+input_select.other_export_3_limit_type,none
+input_select.other_export_3_limit_reset,Per Day
+input_number.other_export_3_excess_tariff,0

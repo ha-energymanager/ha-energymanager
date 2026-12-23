@@ -10,6 +10,7 @@ const ORDER = [
   'energy-costs',
   'energy-ev',
   'energy-scheduler',
+  'energy-comparison',
   'grafana-energy',
 ];
 const HIDE = ['map', 'logbook', 'history', 'media-browser', 'todo', 'lovelace'];

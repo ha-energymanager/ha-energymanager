@@ -1,5 +1,5 @@
 # em_scripts.yaml 
-# === ENERGY_MANAGER_SCRIPTS_START v2.1.0 ===
+# === ENERGY_MANAGER_SCRIPTS_START v2.2.0 ===
 script:
   switch_inverter_brand:
     alias: "Switch Inverter Brand"
@@ -2506,7 +2506,7 @@ script:
               {% set real_ap = ap * (10 ** ap_sf) %}
               {{ (real_ap + batt  + additional) | round(0) }}
             {% elif brand == 'foxess' %}
-              {{ (fox_solar_w | float(0) + additional) | round(0) if is_number(fox_solar_w) else 'unknown' }}
+              {{ ([0, (fox_solar_w | float(0)) + additional] | max) | round(0) }}
             {% else %}
               {{ additional | round(0) }}
             {% endif %}
@@ -2856,12 +2856,33 @@ script:
             {% endif %}
           retain: true
       # Publish Battery Data
+      - variables:
+          sungrow_soc_normalised: >-
+            {% if brand == 'sungrow' %}
+              {% set raw = states('sensor.sungrow_battery_soc') %}
+              {% set lower = states('sensor.sungrow_min_soc') %}
+              {% set upper = states('sensor.sungrow_max_soc') %}
+              {% if is_number(raw) and is_number(lower) and is_number(upper) %}
+                {% set raw = raw | float(0) %}
+                {% set lower = lower | float(0) %}
+                {% set upper = upper | float(0) %}
+                {% if 0 <= raw <= 100 and 0 <= lower < upper <= 100 %}
+                  {{ (lower + (upper - lower) * raw / 100) | round(2) }}
+                {% else %}
+                  0
+                {% endif %}
+              {% else %}
+                0
+              {% endif %}
+            {% else %}
+              0
+            {% endif %}
       - action: mqtt.publish
         data:
           topic: "homeassistant/sensor/inverter/battery_level/state"
           payload: >
             {% if brand == 'sungrow' %}
-              {{ states('sensor.sungrow_battery_soc') | float(0) }}
+              {{ sungrow_soc_normalised }}
             {% elif brand == 'sigenergy' %}
               {{ states('sensor.sigenergy_plant_battery_soc') | float(0) }}
             {% elif brand == 'alphaess' %}
@@ -3005,7 +3026,7 @@ script:
       - variables:
           soc: >
             {% if brand == 'sungrow' %}
-              {{ states('sensor.sungrow_battery_soc') | float(0) }}
+              {{ sungrow_soc_normalised }}
             {% elif brand == 'sigenergy' %}
               {{ states('sensor.sigenergy_plant_battery_soc') | float(0) }}
             {% elif brand == 'alphaess' %}
@@ -3048,7 +3069,7 @@ script:
           topic: "homeassistant/sensor/inverter/battery_charge/state"
           payload: >
             {% if brand == 'sungrow' %}
-              {{ (soc | float * capacity | float / 10 ) | round(2) }}
+              {{ (soc | float(0) * capacity | float(0) / 10) | round(2) }}
             {% elif brand == 'sigenergy' %}
               {{ (soc | float * capacity | float / 100 ) | round(2) }}
             {% elif brand == 'alphaess' %}
@@ -3186,6 +3207,8 @@ script:
               {{ states('sensor.sigenergy_daily_pv_energy') | float(0) }}
             {% elif brand == 'alphaess' %}
               {{ states('sensor.alphaess_daily_pv_energy') | float(0) }}
+            {% elif brand == 'foxess' %}
+              {{ ([0, fox_solar_w | float(0) + additional] | max) | round(0) }}
             {% elif brand in ['goodwe', 'goodwe_et', 'goodwe_int'] %}
               {% if states('sensor.goodwe_today_s_pv_generation') not in ['unknown', 'unavailable'] %}
                 {{ states('sensor.goodwe_today_s_pv_generation') | float(0) }}
@@ -3885,5 +3908,21 @@ script:
                 The reinstall could not be started.
                 {{ update_result.stderr | default('Check Home Assistant logs.') }}
               notification_id: "em_update_result"
-
+  em_tariff_simulator_publish:
+    mode: queued
+    sequence:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ payload.kind | default('job') == 'account' }}"
+            sequence:
+              - event: em_tariff_simulator_account
+                event_data:
+                  request_id: "{{ request_id }}"
+                  payload: "{{ payload }}"
+        default:
+          - event: em_tariff_simulator_result
+            event_data:
+              request_id: "{{ request_id }}"
+              payload: "{{ payload }}"
   # === ENERGY_MANAGER_SCRIPTS_END === 

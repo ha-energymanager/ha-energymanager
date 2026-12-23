@@ -1,6 +1,56 @@
 # Changelog
 
 <details open>
+<summary><strong>2.2.0 - 2027-02-xx</strong></summary>
+
+### Added
+* Tariff Simulator - compare your own historical data on other tariff plans
+* New features added to Dashboard Layout card
+  * Multi-column card spanning.
+  * Fractional card widths across multiple columns.
+  * Free-form card positioning.
+  * Horizontal resizing from either edge.
+  * Vertical resizing from the top and bottom edges.
+  * Automatic restoration of card heights.
+  * Responsive chart and card content resizing.
+  * Improved automatic gap filling and card repositioning.
+  * Improved locking to preserve exact card positions.
+  * Hover-based customisation controls.
+  * Intelligent snapping and visual alignment guides.
+  * Dashboard tab duplication.
+  * Copying layouts between device types, optionally including column counts.
+  * Improved layout persistence and save verification.
+  * Significant dashboard performance improvements.
+  * Selective card loading and rendering when switching tabs or customising layouts.
+  * Configuration-driven card resizing policies.
+* New utility meter based entities created, so support xxxxxx feature
+  * Battery charge energy - 5 min, 15 min, hourly, daily
+  * Battery discharge energy - 5 min, 15 min, hourly, daily
+  * EV charge energy - 5 min
+  * House load energy - 5 min, 15 min, hourly, daily
+* Emergency Alerting System for notification of critical issues
+* Added support for tiered exports in "Other/DIY" plans
+ 
+### Changed
+* max_sub_interval changed from 5 mins to 30 seconds for the following entities:
+  * sensor.imported_energy_total
+  * sensor.exported_energy_total
+  * sensor.pv_energy_total
+  * sensor.battery_charge_energy_total
+  * sensor.battery_discharge_energy_total
+* Flexible Load Scheduler - ability to clear failed runs
+
+### Fixed
+* 'dict object' error for ev_charge_kw in mini forecast card fixed
+* Added missing sensor.inverter_daily_pv_generation calculation for FoxESS inverters
+* Added a floor of zero for FoxESS inverter_pv_power, so solar performance card will display correctly
+* 'Must run' not always forced to run for flexible load scheduler
+* Sungrow battery level is now normalised to be like other brands
+* 'Other/DIY' plan wasn't removing EV charging from house load, Node-RED updated
+
+</details>
+
+<details>
 <summary><strong>2.1.1 - 2026-12-10</strong></summary>
 
 ### Changed
@@ -11,7 +61,8 @@
 
 </details>
 
-<details open>
+
+<details>
 <summary><strong>2.1.0 - 2026-12-05</strong></summary>
 
 ### Added
@@ -42,13 +93,13 @@
 * Extra entity to track second purchase date
 * Net_monthly cost and profit entities
 * Additional battery support, for second inverter with a battery connected
-#### Changed
+### Changed
 * Removed Goodwe firmware update from being queried as it is not consistently supported over model type
 * Moved Update Available markdown card to be directly under Update Result entity card
 * Removed additional battery discharge card for PV Dashboard; not required
 * ApexCharts no longer installed through Marketplace, but manually.
 * Downgraded ApexCharts to 2.1.2 to meet licensing requirements (2.1.2 is MIT Licensed)
-#### Fixed
+### Fixed
 * Added sensor.energy_manager_changelog to recorder exclusion
 * AlphaESS script update
   * PV not displaying if using secondary modbus PV address

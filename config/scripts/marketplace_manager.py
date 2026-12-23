@@ -11,7 +11,6 @@ import secrets
 import shutil
 import socket
 import struct
-import tempfile
 import time
 import urllib.request
 
@@ -26,26 +25,6 @@ INTEGRATIONS = {
     'nathanmarlor/foxess_modbus': 'foxess_modbus',
 }
 CATEGORIES = {'integration', 'plugin', 'theme', 'template'}
-
-def _install_pinned_marketplace_version(ws, kwargs, version, name):
-    identifier = kwargs['repository']
-    details = ws.call('marketplace/repository/info', repository_id=identifier)
-    bom_alpha = (name.lower() == 'bremor/bureau_of_meteorology'
-                 and version == 'v2.0.0-alpha.1')
-    missing_alpha = bom_alpha and version not in details.get('releases', [])
-    enable_beta = missing_alpha and details.get('beta') is False
-    if enable_beta:
-        ws.call('marketplace/repository/beta', repository=identifier, show_beta=True)
-    try:
-        if missing_alpha:
-            ws.call('marketplace/repository/refresh', repository=identifier)
-            details = ws.call('marketplace/repository/info', repository_id=identifier)
-        if version not in details.get('releases', []):
-            raise RuntimeError('Marketplace version %s not listed for %s' % (version, name))
-        ws.call('marketplace/repository/install', version=version, **kwargs)
-    finally:
-        if enable_beta:
-            ws.call('marketplace/repository/beta', repository=identifier, show_beta=False)
 
 def require_marketplace():
     token = os.environ.get('SUPERVISOR_TOKEN') or os.environ.get('HASSIO_TOKEN')
@@ -390,102 +369,31 @@ def ensure_marketplace_github(ws, interactive=False):
         'confirm the authenticated connection.'
     )
 
-def _patch_bom_alpha_migration():
-    component = Path('/config/custom_components/bureau_of_meteorology')
-    manifest = json.loads((component / 'manifest.json').read_text())
-    if manifest.get('version') != '2.0.0-alpha.1':
-        raise RuntimeError('Unexpected local BOM version; cannot apply alpha migration fix')
-
-    try:
-        migration = _patch_bom_alpha_source(
-            component / '__init__.py',
-            'fe594e7610c0a65c35ece2cde7f52e222959ffaa1eae93fdd5bb01d68773f657',
-            'd9f6a9bf9f182fe08614ffebd5325ec0b7ff9a1811debf6f6a9c5daea7b7ebe0',
-            _bom_alpha_migration_source,
-        )
-        location = _patch_bom_alpha_source(
-            component / 'config_flow.py',
-            '7397f6b3a68d108d4a755e5baf2e730393ded01b5c18e2fd5c0445f3475c1be0',
-            '5d1c039a05f0f32ec096fcebb7830340931ac9e36198b52da24629455c2ecb94',
-            _bom_alpha_location_source,
-        )
-    except PermissionError:
-        if os.geteuid() == 0:
-            raise
-        import subprocess
-        import sys
-
-        result = subprocess.run(
-            ['sudo', '-n', sys.executable, '-I', '-c',
-             "import sys; sys.path.insert(0, '/config/scripts'); "
-             "from marketplace_manager import _patch_bom_alpha_migration; "
-             "_patch_bom_alpha_migration()"],
-            capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode:
-            raise RuntimeError(
-                'Unable to apply the BOM recovery patches via the SSH add-on: '
-                + (result.stderr.strip() or result.stdout.strip() or str(result.returncode))
-            )
-        if result.stdout:
-            print(result.stdout, end='', flush=True)
-        return True
-    return migration or location
+def _bom_stable_version(value):
+    match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', str(value or ''))
+    if not match:
+        return None
+    version = tuple(int(part) for part in match.groups())
+    return version if version >= (2, 0, 0) else None
 
 
-def _bom_alpha_migration_source(original):
-    return original.replace(
-        b'config_entry.version = 2\n'
-        b'        hass.config_entries.async_update_entry(config_entry, data=new)',
-        b'hass.config_entries.async_update_entry(config_entry, data=new, version=2)',
-    ).replace(
-        b'config_entry.version = 3\n'
-        b'        hass.config_entries.async_update_entry(config_entry, data=config_entry.data)',
-        b'hass.config_entries.async_update_entry(config_entry, version=3)',
-    )
+def _bom_stable_target(repo):
+    candidates = [repo.get('available_version'), *repo.get('releases', [])]
+    stable = [tag for tag in candidates if _bom_stable_version(tag) is not None]
+    if not stable:
+        raise RuntimeError('Marketplace has no stable BOM 2.0.0 or newer release; '
+                           'refusing to install an alpha or older release')
+    return max(stable, key=_bom_stable_version)
 
 
-def _bom_alpha_location_source(original):
-    flow = original.decode('utf-8')
-    start = flow.index('class BomOptionsFlow')
-    options = flow[start:].replace(
-        'class BomOptionsFlow(config_entries.OptionsFlow):\n    """Handle options."""\n',
-        'class BomOptionsFlow(config_entries.OptionsFlowWithReload):\n    """Handle options."""\n\n    automatic_reload = False\n',
-        1,
-    ).replace(
-        '                self.location = place\n                return await self.async_step_weather_name()\n',
-        '                self.location = place\n                entry = self._config_entry\n                if not (entry.options.get(CONF_PLACE_ID) or entry.data.get(CONF_PLACE_ID)):\n                    self.automatic_reload = not entry.update_listeners\n                    return self.async_create_entry(\n                        title="", data={**entry.options, **self.data}\n                    )\n                return await self.async_step_weather_name()\n',
-        1,
-    )
-    return (flow[:start] + options).encode('utf-8')
+def _verify_bom_version(target):
+    manifest = Path('/config/custom_components/bureau_of_meteorology/manifest.json')
+    if not manifest.is_file():
+        raise RuntimeError('Marketplace BOM integration files missing')
+    local = json.loads(manifest.read_text(encoding='utf-8')).get('version')
+    if _bom_stable_version(local) != _bom_stable_version(target):
+        raise RuntimeError(f'BOM files contain {local!r}, expected stable {target!r}')
 
-
-def _patch_bom_alpha_source(source, expected, patched_digest, transform):
-    original = source.read_bytes().replace(b'\r\n', b'\n')
-    digest = hashlib.sha256(original).hexdigest()
-    if digest == patched_digest:
-        return False
-    if digest != expected:
-        raise RuntimeError('Unexpected BOM alpha source: ' + source.name)
-
-    patched = transform(original)
-    if hashlib.sha256(patched).hexdigest() != patched_digest:
-        raise RuntimeError('BOM alpha patch did not produce expected source: ' + source.name)
-    compile(patched, str(source), 'exec')
-    source_stat = source.stat()
-    with tempfile.NamedTemporaryFile(dir=source.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-    
-    try:
-        temporary.write_bytes(patched)
-        if os.geteuid() == 0:
-            os.chown(temporary, source_stat.st_uid, source_stat.st_gid)
-        temporary.chmod(source_stat.st_mode & 0o777)
-        os.replace(temporary, source)
-    finally:
-        temporary.unlink(missing_ok=True)
-    print('[EM Marketplace] Patched BOM alpha ' + source.name, flush=True)
-    return True
 
 def sync_marketplace_components(entries, dry_run=False, repair=False):
     validate_components(entries)
@@ -555,22 +463,36 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
             if repo.get('category') != category:
                 raise RuntimeError('Marketplace category mismatch for %s: found %s' % (name, repo.get('category')))
             identifier = str(repo['id'])
-            installed = bool(repo.get('installed'))
             version = item.get('version', 'latest')
-            available = repo.get('available_version')
-            target = available if version == 'latest' else version
             domain = INTEGRATIONS.get(name.lower())
+            stable_bom = action == 'install' and domain == 'bureau_of_meteorology' and version == 'latest'
+            if stable_bom:
+                if not dry_run:
+                    ws.call('marketplace/repository/refresh', repository=identifier)
+                repo = ws.call('marketplace/repository/info', repository_id=identifier)
+            installed = bool(repo.get('installed'))
+            available = repo.get('available_version')
+            target = _bom_stable_target(repo) if stable_bom else (
+                available if version == 'latest' else version
+            )
+            if stable_bom and installed:
+                installed_stable = _bom_stable_version(repo.get('installed_version'))
+                if installed_stable is not None and installed_stable > _bom_stable_version(target):
+                    target = repo['installed_version']
             files_missing = bool(domain and not (Path('/config/custom_components') / domain / 'manifest.json').is_file())
             if action == 'remove':
                 needed = installed
             else:
                 needed = (not installed or files_missing or
                           bool(target and repo.get('installed_version') != target))
-            patch_bom = (action == 'install' and domain == 'bureau_of_meteorology'
-                         and target in ('v2.0.0-alpha.1', '2.0.0-alpha.1'))
+            if stable_bom and installed and not files_missing:
+                try:
+                    _verify_bom_version(target)
+                except (RuntimeError, OSError, ValueError):
+                    needed = True
+                else:
+                    needed = _bom_stable_version(repo.get('installed_version')) != _bom_stable_version(target)
             if not needed:
-                if patch_bom and not dry_run and _patch_bom_alpha_migration():
-                    changes.append({'repository': name, 'action': 'patch', 'version': target})
                 continue
             changes.append({'repository': name, 'action': action, 'version': target})
             if dry_run:
@@ -584,22 +506,31 @@ def sync_marketplace_components(entries, dry_run=False, repair=False):
                         'confirm_replace_built_in', False
                     ),
                 }
-                if version == 'latest':
-                    ws.call('marketplace/repository/install', **kwargs)
-                else:
-                    _install_pinned_marketplace_version(ws, kwargs, version, name)
+                if stable_bom:
+                    # Specify the resolved stable release even when the user
+                    # has enabled pre-releases in Marketplace.
+                    kwargs['version'] = target
+                elif version != 'latest':
+                    details = ws.call('marketplace/repository/info', repository_id=identifier)
+                    releases = details.get('releases', [])
+                    if version not in releases:
+                        raise RuntimeError('Marketplace version %s not listed for %s' % (version, name))
+                    kwargs['version'] = version
+                ws.call('marketplace/repository/install', **kwargs)
             verified = ws.call('marketplace/repository/info', repository_id=identifier)
             if action == 'remove' and verified.get('installed'):
                 raise RuntimeError('Marketplace removal could not be verified: ' + name)
             if action == 'install':
                 if not verified.get('installed'):
                     raise RuntimeError('Marketplace install could not be verified: ' + name)
-                if version != 'latest' and verified.get('installed_version') != version:
+                if stable_bom:
+                    if _bom_stable_version(verified.get('installed_version')) != _bom_stable_version(target):
+                        raise RuntimeError('Marketplace installed wrong BOM version: ' + str(verified.get('installed_version')))
+                    _verify_bom_version(target)
+                elif version != 'latest' and verified.get('installed_version') != version:
                     raise RuntimeError('Marketplace installed wrong version: ' + name)
                 if domain and not (Path('/config/custom_components') / domain / 'manifest.json').is_file():
                     raise RuntimeError('Marketplace integration files missing: ' + name)
-            if patch_bom:
-                _patch_bom_alpha_migration()
             print('[EM Marketplace] %s: %s' % (action, name), flush=True)
     return changes
 

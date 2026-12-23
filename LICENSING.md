@@ -15,8 +15,6 @@ The directories include their component-specific code, metadata and assets, exce
 
 The linked licence is the governing text. It permits non-commercial use, modification and redistribution subject to its terms, including its specified permitted purposes. Commercial use outside those permissions requires a separate licence from the applicable copyright holder(s). Contact Energy Manager through [energymanager.com.au](https://energymanager.com.au/) for commercial licensing enquiries.
 
-This change does not alter Energy Manager's premium subscription pricing, registration requirements or official service terms. The copyright holder's own commercial distribution and provision of Energy Manager are not restricted by the non-commercial permission granted to other users.
-
 These components are source-available, not open source under the Open Source Definition. This notice does not revoke rights already granted for earlier GPL-licensed copies, impose restrictions on third-party GPL material, or override any applicable third-party licence obligations. No additional GPL permission is granted for newly licensed improvements.
 
 Contributions to these components are subject to their component licence; contributors must have the necessary rights to submit their changes under those terms. Other contributions retain the applicable existing licence.
