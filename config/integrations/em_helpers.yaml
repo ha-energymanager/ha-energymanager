@@ -2313,7 +2313,7 @@ input_text:
 
   postcode:
     name: Postcode
-    icon: home-map-marker
+    icon: mdi:home-map-marker
     min: 4
     max: 4
     pattern: '^\d{4}$'
