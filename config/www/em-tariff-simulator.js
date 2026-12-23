@@ -494,7 +494,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const distributor = (state("input_select.electricity_distributor") || "").trim();
     if (!this.catalogue && !this.catalogueLoading && !this.catalogueFailed) this.loadCatalogue();
     const currentTariff = state("input_select.other_tariff_plan");
-    if (this.catalogue && (distributor !== this.distributor || currentTariff !== this.currentTariff)) {
+    const currentProvider = state("input_select.electricity_provider");
+    const currentTimezone = state("input_text.timezone") || hass.config?.time_zone;
+    if (this.catalogue && (distributor !== this.distributor || currentTariff !== this.currentTariff ||
+        currentProvider !== this.currentProvider || currentTimezone !== this.currentTimezone)) {
       this.filterPlans(distributor);
     }
   }
@@ -739,14 +742,23 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       /^(?:(?:NSW|ACT|VIC|QLD|SA|TAS)\/)?[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.json$/.test(plan.file) && !/\s/.test(plan.file));
     const currentLabel = this._hass.states["input_select.other_tariff_plan"]?.state;
     this.currentTariff = currentLabel;
-    const current = matching.find(plan => plan.label === currentLabel);
+    this.currentProvider = this._hass.states["input_select.electricity_provider"]?.state;
+    this.currentTimezone = this._hass.states["input_text.timezone"]?.state || this._hass.config?.time_zone;
+    const wholesale = ["amber electric", "localvolts"].includes(String(this.currentProvider).trim().toLowerCase());
+    const current = wholesale ? undefined : matching.find(plan => plan.label === currentLabel);
     const states = [...new Set(matching.map(plan => plan.state).filter(Boolean))];
-    const state = current?.state ?? (states.length === 1 ? states[0] : null);
+    const timezoneState = {
+      "Australia/Brisbane": "QLD", "Australia/Sydney": "NSW", "Australia/Melbourne": "VIC",
+      "Australia/Adelaide": "SA", "Australia/Hobart": "TAS", "Australia/Canberra": "ACT"
+    }[this.currentTimezone];
+    const state = current?.state ?? (states.length === 1 ? states[0] :
+      states.includes(timezoneState) ? timezoneState : null);
     this.plans = state ? matching.filter(plan => plan.state === state)
       .sort((a, b) => a.label.localeCompare(b.label)) : [];
     this.form.elements.current.replaceChildren(new Option("Select current tariff", ""),
+      new Option("Wholesale (not compared)", "wholesale"),
       ...this.plans.map(plan => new Option(this.planNameParts(plan.label).name, plan.file)));
-    this.form.elements.current.value = current?.file || "";
+    this.form.elements.current.value = wholesale ? "wholesale" : current?.file || "";
     this.updateChoices();
     if (!this.plans.length) {
       this.selectionHint.textContent = states.length > 1
@@ -769,7 +781,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       this.form.querySelector('button[type="submit"]').disabled = this.busy || this.usageBlocked || !checked || !current || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible;
       this.selectionHint.textContent = this.busy || !this.plans?.length ? "" :
         !current ? "Select your current tariff." :
-          !checked ? "Choose at least one plan under Alternative tariffs." : "";
+          !checked ? "Choose at least one plan under Alternative tariffs." :
+            current === "wholesale" ? "Wholesale tariffs are not replayed. Only the selected alternatives will be estimated." : "";
     };
     let restored = 0;
     for (const plan of this.plans || []) {
@@ -974,7 +987,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       return;
     }
     if (unavailable.length && !result.rankings?.length) {
-      this.status.textContent = result.message || "Choose at least two supported tariffs to compare.";
+      this.status.textContent = result.message || "No selected tariffs could be replayed.";
       return;
     }
     if (!result.rankings?.length) {
@@ -992,6 +1005,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const duration = Date.parse(result.window_end_utc) - Date.parse(result.window_start_utc);
     // Allow a one-hour daylight-saving change in a seven-day comparison.
     const shortComparison = duration > 0 && duration <= (7 * 24 + 1) * 3600000;
+    const wholesale = result.current_tariff_type === "wholesale";
     const current = rankings.find(row => row.is_current);
     const currentCostLabel = this.currentPlanCostLabel(current, rankings);
     const savingsByPlan = rankings.map(row => this.savingsAgainstCurrent(row, current));
@@ -1014,7 +1028,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const chartTitle = document.createElement("h4");
     chartTitle.textContent = "Estimated net bill";
     const chartHint = document.createElement("p");
-    chartHint.textContent = "Select a plan to see its summary.";
+    chartHint.textContent = wholesale
+      ? "Wholesale tariffs are not modelled. Estimates are for alternative plans only."
+      : "Select a plan to see its summary.";
     const axis = document.createElement("div");
     axis.className = "chart-axis";
     axis.setAttribute("aria-hidden", "true");
@@ -1031,7 +1047,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const select = (row, button) => {
       chart.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
       button.setAttribute("aria-pressed", "true");
-      panel.replaceChildren(...this.planSummary(row, rankings, format, shortComparison));
+      panel.replaceChildren(...this.planSummary(row, rankings, format, shortComparison, wholesale));
       this.placePlanSummary();
     };
 
@@ -1146,7 +1162,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     return Math.max(0, Math.round((current.net_cost_aud - row.net_cost_aud) * 100) / 100);
   }
 
-  planSummary(row, rankings, currency, shortComparison = false) {
+  planSummary(row, rankings, currency, shortComparison = false, wholesale = false) {
     const panel = this.planPanel;
     panel.classList.remove("credit", "cost", "neutral");
     panel.classList.add(this.billType(row.net_cost_aud));
@@ -1239,7 +1255,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
           compare.textContent = difference > 0 ? currency.format(difference) + " higher than your current plan" :
             "Same estimate as your current plan";
         }
-      } else {
+      } else if (!wholesale) {
         note.textContent = rankings.some(plan => plan.is_current) ?
           "The current plan was compared over a different number of readings." : "Your current tariff is unavailable for comparison.";
       }
