@@ -258,7 +258,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
               <div class="postcode-controls">
                 <label>Postcode
                   <input id="postcode-input" type="text" inputmode="numeric" autocomplete="postal-code"
-                    placeholder="e.g. 4034" aria-describedby="postcode-status" disabled>
+                    placeholder="e.g. 4016" aria-describedby="postcode-status" disabled>
                 </label>
                 <button id="postcode-retry" type="button" hidden>Retry</button>
               </div>
