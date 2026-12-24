@@ -16,8 +16,6 @@ function emTariffEligiblePlan(plan, distributor, postcode, postcodeNetworks) {
     return true;
 }
 
-// Highest base feed-in rate of an enabled export period, in AUD/kWh.
-// Do not use the imported battery-discharge enable flag: that is a configurable default.
 function emTariffMaxExportRate(doc) {
   if (doc?.format !== "energy_manager_custom_tariff" || doc.version !== 2 || !doc.entities) return null;
   let highest = 0;
