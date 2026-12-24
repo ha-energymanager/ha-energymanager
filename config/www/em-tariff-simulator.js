@@ -186,6 +186,39 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         .plan-bottom summary { color:var(--sim-credit); font-weight:650; }
         .estimate { color:var(--sim-muted); line-height:1.48; font-size:.86rem; padding:2px 0; }
         .estimate strong { color:inherit; }
+        :host([data-em-dark]) ha-card {
+          --sim-paper:#20262e;
+          --sim-muted:#bcc6d1;
+          --sim-rule:#3c4755;
+          --sim-accent:#5ee0b5;
+          --sim-tint:#263c37;
+          --sim-track:#303944;
+          --sim-credit:#5ee0b5;
+          --sim-cost:#ffaa78;
+          --sim-savings-bg:#263c37;
+          color:#f5f7fa; color-scheme:dark;
+          background:#14181d;
+        }
+        :host([data-em-dark]) .surface { box-shadow:none; }
+        :host([data-em-dark]) input:not([type=checkbox]),
+        :host([data-em-dark]) select,
+        :host([data-em-dark]) button:not(.result),
+        :host([data-em-dark]) .picker-toggle { background:#14181d; border-color:#65758a; }
+        :host([data-em-dark]) input::placeholder { color:var(--sim-muted); }
+        :host([data-em-dark]) button.run { background:#247a69; border-color:transparent; color:#fff; }
+        :host([data-em-dark]) button.run:disabled { background:#31534f; color:#bcc6d1; opacity:1; }
+        :host([data-em-dark]) .result[aria-pressed="true"] { border-color:var(--sim-accent); }
+        :host([data-em-dark]) .result.current-plan { border-color:#79b9ff; background:#27323f; }
+        :host([data-em-dark]) .result.current-plan:hover,
+        :host([data-em-dark]) .result.current-plan[aria-pressed="true"] { background:#23384b; }
+        :host([data-em-dark]) .result.current-plan[aria-pressed="true"] { box-shadow:inset 0 0 0 1px #79b9ff; }
+        :host([data-em-dark]) .cost .bar { background:var(--sim-cost); }
+        :host([data-em-dark]) .plan-top { background:#1c302d; }
+        :host([data-em-dark]) .savings-chip,
+        :host([data-em-dark]) .savings-callout { color:var(--sim-credit); }
+        :host([data-em-dark]) .savings-callout { border-inline-start-color:var(--sim-credit); }
+        :host([data-em-dark]) #quality-warning[data-blocking="true"] { color:#ffca80; }
+        :host([data-em-dark]) #unavailable { border-inline-start-color:#ffca80; }
         @container (max-width:940px) {
           .main-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
           .run { justify-self:start; }
@@ -507,6 +540,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    this.toggleAttribute("data-em-dark", hass?.themes?.darkMode === true);
     if (!this.form || !hass?.states) return;
     const state = entity => hass.states[entity]?.state;
     const numberState = entity => {
