@@ -1,3 +1,21 @@
+function emTariffCompatiblePlan(plan) {
+    if (plan.limitations != null && (!Array.isArray(plan.limitations) || plan.limitations.length)) return false;
+    if (plan.plan_types != null && (!Array.isArray(plan.plan_types) || plan.plan_types.some(type => !["single rate", "time of use", "ev plan"].includes(String(type).trim().toLowerCase())))) return false;
+    if (plan.source === "uta" && (!Array.isArray(plan.plan_types) || !plan.plan_types.length)) return false;
+    return true;
+}
+
+function emTariffEligiblePlan(plan, distributor, postcode, postcodeNetworks) {
+    if (!emTariffCompatiblePlan(plan) || !distributor || ["unknown", "unavailable", "not configured"].includes(distributor.toLowerCase())) return false;
+    if (String(plan.dnsp || "").trim().toLowerCase() !== distributor.toLowerCase()) return false;
+    if (/^\d{4}$/.test(postcode)) {
+        if (postcodeNetworks && !Object.keys(postcodeNetworks).some(network => network.toLowerCase() === distributor.toLowerCase())) return false;
+        if (plan.excluded_postcodes != null && !Array.isArray(plan.excluded_postcodes)) return false;
+        if (plan.excluded_postcodes?.some(value => String(value).trim() === postcode)) return false;
+    }
+    return true;
+}
+
 class EnergyManagerTariffSimulator extends HTMLElement {
   setConfig(config) {
     this.config = config;
@@ -11,6 +29,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.coverage = null;
     this.usageBlocked = false;
     this.distributor = undefined;
+    this.postcode = undefined;
     this.lastPayload = null;
     this.resultGrid = null;
     this.planPanel = null;
@@ -186,6 +205,16 @@ class EnergyManagerTariffSimulator extends HTMLElement {
                   </summary>
                   <div class="picker-content surface">
                     <input id="tariff-search" aria-label="Search alternative tariffs" type="search" placeholder="Search by provider or plan">
+                    <div class="fields">
+                      <label>Retailer<select id="tariff-retailer"><option value="">All retailers</option></select></label>
+                      <label>Plan type<select id="tariff-type">
+                        <option value="">All plan types</option>
+                        <option value="single rate">Single rate</option>
+                        <option value="time of use">Time of use</option>
+                        <option value="ev plan">EV plan</option>
+                      </select></label>
+                    </div>
+                    <small id="tariff-location"></small>
                     <div id="alternatives"></div>
                     <div id="tariff-no-matches" hidden>No matching tariffs.</div>
                   </div>
@@ -336,6 +365,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.form.elements.ev_mode.addEventListener("change", dispatchSettingsChanged);
     dispatchSettingsChanged();
     this.shadowRoot.querySelector("#tariff-search").addEventListener("input", () => this.filterChoices());
+    for (const id of ["#tariff-retailer", "#tariff-type"]) {
+      this.shadowRoot.querySelector(id).addEventListener("change", () => this.filterChoices());
+    }
     this.form.elements.current.addEventListener("change", () => this.updateChoices());
     this.form.addEventListener("submit", event => this.run(event));
     const picker = this.shadowRoot.querySelector("#tariff-picker");
@@ -492,11 +524,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     }
     this.checkAccount(hass);
     const distributor = (state("input_select.electricity_distributor") || "").trim();
+    const postcode = (state("input_text.postcode") || "").trim();
     if (!this.catalogue && !this.catalogueLoading && !this.catalogueFailed) this.loadCatalogue();
     const currentTariff = state("input_select.other_tariff_plan");
     const currentProvider = state("input_select.electricity_provider");
     const currentTimezone = state("input_text.timezone") || hass.config?.time_zone;
-    if (this.catalogue && (distributor !== this.distributor || currentTariff !== this.currentTariff ||
+    if (this.catalogue && (distributor !== this.distributor || postcode !== this.postcode || currentTariff !== this.currentTariff ||
         currentProvider !== this.currentProvider || currentTimezone !== this.currentTimezone)) {
       this.filterPlans(distributor);
     }
@@ -720,6 +753,18 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       if (index.format !== "energy_manager_tariff_index" || index.version !== 2 || !Array.isArray(index.plans)) {
         throw new Error("Invalid tariff catalogue.");
       }
+      const postcodeResponse = await fetch("https://raw.githubusercontent.com/ha-energymanager/energy-manager-tariffs/" +
+        object.sha + "/postcodes.json");
+      this.postcodes = {};
+      if (postcodeResponse.ok) {
+        const lookup = await postcodeResponse.json();
+        if (lookup.format !== "energy_manager_postcodes" || lookup.version !== 1 || !lookup.postcodes || typeof lookup.postcodes !== "object") {
+          throw new Error("Invalid postcode lookup.");
+        }
+        this.postcodes = lookup.postcodes;
+      } else if (postcodeResponse.status !== 404) {
+        throw new Error("Could not load postcode lookup.");
+      }
       this.catalogueCommit = object.sha;
       this.catalogue = index.plans;
       this.filterPlans((this._hass.states["input_select.electricity_distributor"]?.state || "").trim());
@@ -738,7 +783,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
 
   filterPlans(distributor) {
     this.distributor = distributor;
-    const matching = this.catalogue.filter(plan => String(plan.dnsp).toLowerCase() === distributor.toLowerCase() &&
+    this.postcode = String(this._hass.states["input_text.postcode"]?.state || "").trim();
+    const postcodeNetworks = /^\d{4}$/.test(this.postcode) ? this.postcodes?.[this.postcode] : null;
+    const postcodeMismatch = postcodeNetworks && !Object.keys(postcodeNetworks).some(network => network.toLowerCase() === distributor.toLowerCase());
+    const matching = this.catalogue.filter(plan => emTariffEligiblePlan(plan, distributor, this.postcode, postcodeNetworks) &&
       /^(?:(?:NSW|ACT|VIC|QLD|SA|TAS)\/)?[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.json$/.test(plan.file) && !/\s/.test(plan.file));
     const currentLabel = this._hass.states["input_select.other_tariff_plan"]?.state;
     this.currentTariff = currentLabel;
@@ -755,16 +803,24 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       states.includes(timezoneState) ? timezoneState : null);
     this.plans = state ? matching.filter(plan => plan.state === state)
       .sort((a, b) => a.label.localeCompare(b.label)) : [];
+    const location = this.shadowRoot.querySelector("#tariff-location");
+    location.textContent = /^\d{4}$/.test(this.postcode)
+      ? distributor + " · Postcode " + this.postcode + (postcodeMismatch ? " (check distributor)" : !postcodeNetworks ? " (postcode not verified)" : "")
+      : distributor + " · Set your postcode in Energy Manager to refine available plans.";
+    this.planAvailabilityNotice = postcodeMismatch ? "Your postcode does not match your configured electricity distributor." :
+      !this.plans.length ? (states.length > 1 ? "Select your current plan in Other tariff settings to identify your state." :
+        "No compatible plans match your Home Assistant electricity distributor and postcode.") : "";
+    const retailer = this.shadowRoot.querySelector("#tariff-retailer");
+    const selectedRetailer = retailer.value;
+    const retailers = [...new Set(this.plans.map(plan => plan.provider).filter(Boolean))].sort((a,b) => a.localeCompare(b));
+    retailer.replaceChildren(new Option("All retailers", ""), ...retailers.map(name => new Option(name, name)));
+    retailer.value = retailers.includes(selectedRetailer) ? selectedRetailer : "";
     this.form.elements.current.replaceChildren(new Option("Select current tariff", ""),
       new Option("Wholesale (not compared)", "wholesale"),
       ...this.plans.map(plan => new Option(this.planNameParts(plan.label).name, plan.file)));
     this.form.elements.current.value = wholesale ? "wholesale" : current?.file || "";
     this.updateChoices();
-    if (!this.plans.length) {
-      this.selectionHint.textContent = states.length > 1
-        ? "Select your current plan in Other tariff settings to identify your state."
-        : "No plans match your Home Assistant electricity distributor.";
-    }
+
   }
 
   updateChoices() {
@@ -779,10 +835,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         maximum ? checked + "/" + maximum + " selected" : "Account tier pending";
       const current = this.form.elements.current.value;
       this.form.querySelector('button[type="submit"]').disabled = this.busy || this.usageBlocked || !checked || !current || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible;
-      this.selectionHint.textContent = this.busy || !this.plans?.length ? "" :
-        !current ? "Select your current tariff." :
+      this.selectionHint.textContent = this.busy ? "" : this.planAvailabilityNotice ||
+        (!current ? "Select your current tariff." :
           !checked ? "Choose at least one plan under Alternative tariffs." :
-            current === "wholesale" ? "Wholesale tariffs are not replayed. Only the selected alternatives will be estimated." : "";
+            current === "wholesale" ? "Wholesale tariffs are not replayed. Only the selected alternatives will be estimated." : "");
     };
     let restored = 0;
     for (const plan of this.plans || []) {
@@ -795,7 +851,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       Object.assign(input, { type: "checkbox", value: plan.file, checked });
       input.dataset.label = this.displayPlanName(plan.label);
       label.dataset.search = input.dataset.label.toLowerCase();
-      input.addEventListener("change", refresh);
+      label.dataset.retailer = plan.provider || "";
+      const types = Array.isArray(plan.plan_types) ? plan.plan_types.map(type => String(type).trim().toLowerCase()) : [];
+      if (!types.includes("ev plan") && /\b(?:EV|electric vehicle)\b/i.test(plan.plan || plan.label)) types.push("ev plan");
+      label.dataset.types = JSON.stringify(types);
+      input.addEventListener("change", () => { refresh(); this.filterChoices(); });
       text.append(input, " " + input.dataset.label);
       label.append(text);
       container.append(label);
@@ -807,8 +867,16 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   filterChoices() {
     const search = this.shadowRoot.querySelector("#tariff-search").value.trim().toLowerCase();
     const options = [...this.shadowRoot.querySelectorAll("#alternatives label")];
-    for (const option of options) option.hidden = !option.dataset.search.includes(search);
-    this.shadowRoot.querySelector("#tariff-no-matches").hidden = !search || options.some(option => !option.hidden);
+    const retailer = this.shadowRoot.querySelector("#tariff-retailer").value;
+    const type = this.shadowRoot.querySelector("#tariff-type").value;
+    for (const option of options) {
+      const matches = option.dataset.search.includes(search) &&
+        (!retailer || option.dataset.retailer === retailer) &&
+        (!type || JSON.parse(option.dataset.types).includes(type));
+      // Keep selected plans visible, even when the search/filter changes.
+      option.hidden = !matches && !option.querySelector("input").checked;
+    }
+    this.shadowRoot.querySelector("#tariff-no-matches").hidden = options.some(option => !option.hidden);
   }
 
   async run(event) {
@@ -826,6 +894,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       }
     }
     const currentPlan = values.get("current");
+    const eligibleFiles = new Set((this.plans || []).map(plan => plan.file));
+    if (planIds.some(file => !eligibleFiles.has(file)) || (currentPlan !== "wholesale" && !eligibleFiles.has(currentPlan))) {
+      this.updateChoices();
+      this.showResult({status: "error", message: "Select compatible tariffs for your postcode and distributor."});
+      return;
+    }
     if (!currentPlan) {
       this.showResult({status: "error", message: "Select your current tariff."});
       return;
