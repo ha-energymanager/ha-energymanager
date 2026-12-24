@@ -830,7 +830,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const plan = explicitFile ? catalogue.find(plan => plan.file === explicitFile) :
       matches.length === 1 ? matches[0] : undefined;
     const file = explicitFile || plan?.file || "";
-    // Never guess a file from a similar retailer/plan name.
     if (!safeFile.test(file)) return [];
     const state = file.split("/")[0];
     const postcode = String(this._hass?.states?.["input_text.postcode"]?.state ?? this.postcode ?? "").trim();
@@ -841,9 +840,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       url: "https://ha-energymanager.github.io/energy-manager-tariffs/#/plan/" +
         file.split("/").map(encodeURIComponent).join("/") + q
     }];
-    // Energy Made Easy covers ACT, NSW, QLD, SA and TAS, not VIC.
-    // A stored result may render before the catalogue finishes loading. In that case,
-    // use the plan code in the exact label only when it also occurs in the filename.
     const labelCode = /\(([A-Z0-9]{5,48})(?: FiT \w+)?\)$/.exec(this.planNameParts(fullLabel).name)?.[1];
     const planCode = plan?.plan_id || (labelCode && file.includes("-" + labelCode + "-") ? labelCode : "");
     if (["ACT","NSW","QLD","SA","TAS"].includes(state) && /^[A-Z0-9]{5,48}$/.test(planCode) && /\d/.test(planCode)) {
@@ -959,7 +955,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       let exportMatches = true;
       if (matches && minimumExportRate > 0) {
         const plan = plansByFile.get(input.value);
-        // Optional compact catalogue summary. Older indexes have no rate metadata.
         const indexedRate = plan?.max_export_rate;
         const rate = typeof indexedRate === "number" && Number.isFinite(indexedRate) && indexedRate >= 0
           ? indexedRate : this.exportRateCache.get(input.value);
@@ -967,7 +962,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         if (rate === undefined) missing.push(input.value);
         else if (rate === null) unknown++;
       }
-      // Keep selected plans visible, even when the search/filter changes.
       option.hidden = !(matches && exportMatches) && !input.checked;
       if (input.checked && !(matches && exportMatches) && minimumExportRate > 0) retained++;
     }
@@ -993,7 +987,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const revision = this.catalogueCommit;
     const cache = this.exportRateCache;
     if (!/^[a-f0-9]{40}$/i.test(revision || "") || this.exportRateBatch || files.length > 40) return;
-    // Fetch only already eligible alternatives, only on demand, with bounded concurrency.
     const eligible = new Set((this.plans || []).map(plan => plan.file));
     const queue = [...new Set(files)].filter(file => eligible.has(file) && !cache.has(file));
     const batch = {};
@@ -1064,8 +1057,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.jobId = null;
     const randomBytes = crypto.getRandomValues(new Uint8Array(16));
     const hex = Array.from(randomBytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    // Home Assistant templates can coerce a digit-only string to an
-    // integer. Keep the prefix until the request is built.
     const requestId = "em-" + BigInt("0x" + hex).toString().padStart(39, "0");
     this.requestId = requestId;
     this.busy = true;
@@ -1221,7 +1212,6 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const format = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
     const rankings = result.rankings;
     const duration = Date.parse(result.window_end_utc) - Date.parse(result.window_start_utc);
-    // Allow a one-hour daylight-saving change in a seven-day comparison.
     const shortComparison = duration > 0 && duration <= (7 * 24 + 1) * 3600000;
     const wholesale = result.current_tariff_type === "wholesale";
     const current = rankings.find(row => row.is_current);
