@@ -168,6 +168,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         .plan-top h4 { color:var(--sim-credit); margin-bottom:13px; }
         .plan-name { font-size:1.65rem; font-weight:720; letter-spacing:-.035em; line-height:1.16; overflow-wrap:anywhere; }
         .plan-region,.plan-note { color:var(--sim-muted); font-size:.86rem; margin-top:5px; }
+        .plan-links { display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:12px; font-size:.86rem; }
+        .plan-links a { color:var(--sim-credit); font-weight:650; text-decoration:underline; text-underline-offset:2px; }
         .plan-net { margin-top:14px; font-size:clamp(2rem,4cqi,3.2rem); font-weight:730; line-height:1.08; letter-spacing:-.065em; overflow-wrap:anywhere; }
         .plan-bottom { padding:16px 23px 19px; }
         .plan-compare { font-size:1.05rem; font-weight:700; }
@@ -807,8 +809,51 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     }
   }
 
-  displayPlanName(name) {
-    return String(name).replace(/\s+-\s+\d{4}-\d{2}-\d{2}$/, "");
+  displayPlanName(name, plans = this.plans) {
+    const parts = this.planNameParts(name);
+    return parts.region && parts.region === this.commonPlanRegion(plans) ? parts.name :
+      String(name).replace(/\s+-\s+\d{4}-\d{2}-\d{2}$/, "");
+  }
+
+  commonPlanRegion(plans) {
+    if (!Array.isArray(plans) || !plans.length) return null;
+    const regions = plans.map(plan => this.planNameParts(plan.label ?? plan.name).region);
+    return regions[0] && regions.every(region => region === regions[0]) ? regions[0] : null;
+  }
+
+  planLinks(row) {
+    const fullLabel = String(row.name ?? "");
+    const catalogue = this.catalogue || [];
+    const safeFile = /^(?:ACT|NSW|QLD|SA|TAS|VIC)\/[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.json$/;
+    const explicitFile = typeof row.plan_id === "string" && safeFile.test(row.plan_id) ? row.plan_id : "";
+    const matches = catalogue.filter(plan => plan.label === fullLabel);
+    const plan = explicitFile ? catalogue.find(plan => plan.file === explicitFile) :
+      matches.length === 1 ? matches[0] : undefined;
+    const file = explicitFile || plan?.file || "";
+    // Never guess a file from a similar retailer/plan name.
+    if (!safeFile.test(file)) return [];
+    const state = file.split("/")[0];
+    const postcode = String(this._hass?.states?.["input_text.postcode"]?.state ?? this.postcode ?? "").trim();
+    const postcodeValid = /^\d{4}$/.test(postcode);
+    const q = postcodeValid ? "?postcode=" + encodeURIComponent(postcode) : "";
+    const links = [{
+      label: "View plan details",
+      url: "https://ha-energymanager.github.io/energy-manager-tariffs/#/plan/" +
+        file.split("/").map(encodeURIComponent).join("/") + q
+    }];
+    // Energy Made Easy covers ACT, NSW, QLD, SA and TAS, not VIC.
+    // A stored result may render before the catalogue finishes loading. In that case,
+    // use the plan code in the exact label only when it also occurs in the filename.
+    const labelCode = /\(([A-Z0-9]{5,48})(?: FiT \w+)?\)$/.exec(this.planNameParts(fullLabel).name)?.[1];
+    const planCode = plan?.plan_id || (labelCode && file.includes("-" + labelCode + "-") ? labelCode : "");
+    if (["ACT","NSW","QLD","SA","TAS"].includes(state) && /^[A-Z0-9]{5,48}$/.test(planCode) && /\d/.test(planCode)) {
+      links.push({
+        label: "Energy Made Easy plan",
+        url: "https://www.energymadeeasy.gov.au/plan?id=" + encodeURIComponent(planCode) +
+          (postcodeValid ? "&postcode=" + encodeURIComponent(postcode) : "")
+      });
+    }
+    return links;
   }
 
   filterPlans(distributor) {
@@ -834,9 +879,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.plans = state ? matching.filter(plan => plan.state === state)
       .sort((a, b) => a.label.localeCompare(b.label)) : [];
     const location = this.shadowRoot.querySelector("#tariff-location");
+    const area = [state, distributor].filter(Boolean).join(" · ");
     location.textContent = /^\d{4}$/.test(this.postcode)
-      ? distributor + " · Postcode " + this.postcode + (postcodeMismatch ? " (check distributor)" : !postcodeNetworks ? " (postcode not verified)" : "")
-      : distributor + " · Set your postcode in Energy Manager to refine available plans.";
+      ? area + " · Postcode " + this.postcode + (postcodeMismatch ? " (check distributor)" : !postcodeNetworks ? " (postcode not verified)" : "")
+      : area + " · Set your postcode in Energy Manager to refine available plans.";
     this.planAvailabilityNotice = postcodeMismatch ? "Your postcode does not match your configured electricity distributor." :
       !this.plans.length ? (states.length > 1 ? "Select your current plan in Other tariff settings to identify your state." :
         "No compatible plans match your Home Assistant electricity distributor and postcode.") : "";
@@ -847,7 +893,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     retailer.value = retailers.includes(selectedRetailer) ? selectedRetailer : "";
     this.form.elements.current.replaceChildren(new Option("Select current tariff", ""),
       new Option("Wholesale (not compared)", "wholesale"),
-      ...this.plans.map(plan => new Option(this.planNameParts(plan.label).name, plan.file)));
+      ...this.plans.map(plan => new Option(this.displayPlanName(plan.label), plan.file)));
     this.form.elements.current.value = wholesale ? "wholesale" : current?.file || "";
     this.updateChoices();
 
@@ -880,7 +926,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       if (checked) restored++;
       Object.assign(input, { type: "checkbox", value: plan.file, checked });
       input.dataset.label = this.displayPlanName(plan.label);
-      label.dataset.search = input.dataset.label.toLowerCase();
+      label.dataset.search = String(plan.label).toLowerCase();
       label.dataset.retailer = plan.provider || "";
       const types = Array.isArray(plan.plan_types) ? plan.plan_types.map(type => String(type).trim().toLowerCase()) : [];
       if (!types.includes("ev plan") && /\b(?:EV|electric vehicle)\b/i.test(plan.plan || plan.label)) types.push("ev plan");
@@ -1240,7 +1286,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       if (hasHighestSavings) badges.push(["Highest estimated savings", "savings-chip"]);
       item.setAttribute("aria-pressed", "false");
       item.setAttribute("aria-label", [
-        "Rank " + rank, this.displayPlanName(row.name), ...badges.map(([label]) => label),
+        "Rank " + rank, this.displayPlanName(row.name, rankings), ...badges.map(([label]) => label),
         this.billLabel(row.net_cost_aud, format)
       ].join(" · "));
 
@@ -1248,7 +1294,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       caption.className = "caption";
       const name = document.createElement("span");
       const planName = document.createElement("strong");
-      planName.textContent = this.planNameParts(row.name).name;
+      planName.textContent = this.displayPlanName(row.name, rankings);
       name.append(planName);
       for (const [label, colour] of badges) {
         const badge = document.createElement("span");
@@ -1309,7 +1355,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   planNameParts(name) {
-    const label = this.displayPlanName(name);
+    const label = String(name ?? "").replace(/\s+-\s+\d{4}-\d{2}-\d{2}$/, "");
     const regional = /^(.*) - (ACT|NSW|NT|QLD|SA|TAS|VIC|WA) - (.+)$/.exec(label);
     return regional ? { name: regional[1], region: regional[2] + " · " + regional[3] } : { name: label };
   }
@@ -1348,7 +1394,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     nameLine.className = "plan-name";
     nameLine.textContent = name;
     top.append(heading, nameLine);
-    if (region) {
+    if (region && region !== this.commonPlanRegion(rankings)) {
       const area = document.createElement("p");
       area.className = "plan-region";
       area.textContent = region;
@@ -1364,6 +1410,20 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     estimateNotice.className = "plan-note";
     estimateNotice.textContent = "Estimates rely on Home Assistant data, which may be incomplete or inaccurate. Use as a guide only; actual costs may differ. Not financial advice.";
     top.append(net, netNote);
+    const planLinks = this.planLinks(row);
+    if (planLinks.length) {
+      const links = document.createElement("div");
+      links.className = "plan-links";
+      for (const destination of planLinks) {
+        const link = document.createElement("a");
+        link.href = destination.url;
+        link.textContent = destination.label + " ↗";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        links.append(link);
+      }
+      top.append(links);
+    }
     if (row.report?.solar_scenario) {
       const scenario = row.report.solar_scenario;
       const number = new Intl.NumberFormat("en-AU", {maximumFractionDigits:2});
@@ -1403,7 +1463,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         compare.textContent = gap > 0 ? "Your current plan ranks first" :
           gap < 0 ? "Your current plan costs more" : "Your current plan ties for lowest cost";
         if (gap) note.textContent = currency.format(Math.abs(gap)) +
-          (gap > 0 ? " lower than the next best plan, " : " higher than ") + this.planNameParts(next.name).name + ".";
+          (gap > 0 ? " lower than the next best plan, " : " higher than ") + this.displayPlanName(next.name, rankings) + ".";
       }
     } else {
       const current = comparable.find(plan => plan.is_current);
