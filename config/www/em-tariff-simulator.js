@@ -44,6 +44,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.usageBlocked = false;
     this.distributor = undefined;
     this.postcode = undefined;
+    clearTimeout(this.postcodeSaveTimer);
+    this.postcodeSave = null;
+    this.postcodeSaveError = "";
     this.exportRateCache = new Map();
     this.exportRateBatch = null;
     this.lastPayload = null;
@@ -113,6 +116,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         .settings-body > label { max-width:320px; }
         .setup-note,#ev-note,#period-note,#coverage-note,#selection-hint,#status { color:var(--sim-muted); font-size:.86rem; }
         .setup-note { display:grid; gap:5px; }
+        #postcode-setup { display:grid; gap:6px; padding:12px; border:1px solid var(--sim-rule); border-radius:9px; background:var(--sim-tint); }
+        .postcode-controls { display:flex; gap:8px; align-items:end; flex-wrap:wrap; }
+        .postcode-controls label { max-width:180px; }
+        #postcode-status { color:var(--sim-muted); font-size:.86rem; }
+        #postcode-retry { justify-self:start; }
         .setup-note > :empty,#status:empty,#replay-period:empty,#unavailable:empty,#results:empty { display:none; }
         #data-details { font-size:.83rem; color:var(--sim-muted); }
         #data-details summary { padding-block:2px; }
@@ -246,6 +254,16 @@ class EnergyManagerTariffSimulator extends HTMLElement {
             <button id="cancel-comparison" type="button" hidden>Cancel comparison</button>
           </div>
           <form class="surface">
+            <div id="postcode-setup" hidden>
+              <div class="postcode-controls">
+                <label>Postcode
+                  <input id="postcode-input" type="text" inputmode="numeric" autocomplete="postal-code"
+                    placeholder="e.g. 4034" aria-describedby="postcode-status" disabled>
+                </label>
+                <button id="postcode-retry" type="button" hidden>Retry</button>
+              </div>
+              <small id="postcode-status" role="status" aria-live="polite"></small>
+            </div>
             <div class="main-fields">
               <label>Current tariff<select name="current" required></select></label>
               <div class="field">
@@ -365,6 +383,19 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         </div>
       </ha-card>`;
     this.form = this.shadowRoot.querySelector("form");
+    const postcodeInput = this.shadowRoot.querySelector("#postcode-input");
+    postcodeInput.addEventListener("input", () => {
+      this.postcodeSaveError = "";
+      if (/^\d{4}$/.test(postcodeInput.value)) this.savePostcode();
+      else this.updatePostcodeSetup();
+    });
+    postcodeInput.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        this.savePostcode();
+      }
+    });
+    this.shadowRoot.querySelector("#postcode-retry").addEventListener("click", () => this.savePostcode());
     this.selectionHint = this.shadowRoot.querySelector("#selection-hint");
     this.status = this.shadowRoot.querySelector("#status");
     this.jobStatus = this.shadowRoot.querySelector("#job-status");
@@ -454,11 +485,19 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   connectedCallback() {
     this.observeLayout();
     this.placePlanSummary();
-    if (this._hass && this.form) this.checkAccount(this._hass);
+    if (this._hass && this.form) {
+      this.updatePostcodeSetup();
+      this.checkAccount(this._hass);
+    }
   }
 
   disconnectedCallback() {
     this.resizeObserver?.disconnect();
+    clearTimeout(this.postcodeSaveTimer);
+    if (this.postcodeSave) {
+      this.postcodeSave = null;
+      this.postcodeSaveError = "Postcode not confirmed. Please try again.";
+    }
     clearTimeout(this.coverageRefreshTimer);
     clearTimeout(this.accountTimer);
     this.coveragePending = false;
@@ -542,6 +581,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this._hass = hass;
     this.toggleAttribute("data-em-dark", hass?.themes?.darkMode === true);
     if (!this.form || !hass?.states) return;
+    this.updatePostcodeSetup();
     const state = entity => hass.states[entity]?.state;
     const numberState = entity => {
       const value = state(entity);
@@ -586,7 +626,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     }
     this.checkAccount(hass);
     const distributor = (state("input_select.electricity_distributor") || "").trim();
-    const postcode = (state("input_text.postcode") || "").trim();
+    const postcode = String(state("input_text.postcode") ?? "");
     if (!this.catalogue && !this.catalogueLoading && !this.catalogueFailed) this.loadCatalogue();
     const currentTariff = state("input_select.other_tariff_plan");
     const currentProvider = state("input_select.electricity_provider");
@@ -594,6 +634,71 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     if (this.catalogue && (distributor !== this.distributor || postcode !== this.postcode || currentTariff !== this.currentTariff ||
         currentProvider !== this.currentProvider || currentTimezone !== this.currentTimezone)) {
       this.filterPlans(distributor);
+    }
+  }
+
+  hasValidPostcode() {
+    return /^\d{4}$/.test(String(this._hass?.states?.["input_text.postcode"]?.state ?? ""));
+  }
+
+  updatePostcodeSetup() {
+    const setup = this.shadowRoot?.querySelector("#postcode-setup");
+    if (!setup) return;
+    const input = this.shadowRoot.querySelector("#postcode-input");
+    const status = this.shadowRoot.querySelector("#postcode-status");
+    const retry = this.shadowRoot.querySelector("#postcode-retry");
+    const entity = this._hass?.states?.["input_text.postcode"];
+    const valid = this.hasValidPostcode();
+    setup.hidden = valid;
+    if (valid) {
+      clearTimeout(this.postcodeSaveTimer);
+      this.postcodeSave = null;
+      this.postcodeSaveError = "";
+      input.disabled = true;
+      input.value = "";
+      retry.hidden = true;
+      status.textContent = "";
+      return;
+    }
+    const writable = Boolean(entity && entity.state !== "unavailable");
+    input.disabled = !writable || Boolean(this.postcodeSave);
+    const draftValid = /^\d{4}$/.test(input.value);
+    retry.hidden = !writable || !this.postcodeSaveError || !draftValid || Boolean(this.postcodeSave);
+    status.textContent = !writable ? "The postcode setting is unavailable. Check your Energy Manager configuration." :
+      this.postcodeSave ? "Saving postcode…" :
+      this.postcodeSaveError || (input.value && !draftValid ? "Enter exactly four digits (numbers only)." :
+        "Enter your four-digit postcode to find available electricity plans.");
+    const run = this.form?.querySelector('button[type="submit"]');
+    if (run) run.disabled = true;
+  }
+
+  async savePostcode() {
+    const entity = this._hass?.states?.["input_text.postcode"];
+    const input = this.shadowRoot?.querySelector("#postcode-input");
+    const value = input?.value ?? "";
+    if (!entity || entity.state === "unavailable" || this.hasValidPostcode() ||
+        this.postcodeSave || !/^\d{4}$/.test(value)) {
+      this.updatePostcodeSetup();
+      return;
+    }
+    const request = {};
+    this.postcodeSave = request;
+    this.postcodeSaveError = "";
+    this.updatePostcodeSetup();
+    const fail = message => {
+      if (this.postcodeSave !== request) return;
+      clearTimeout(this.postcodeSaveTimer);
+      this.postcodeSave = null;
+      this.postcodeSaveError = message;
+      this.updatePostcodeSetup();
+    };
+    this.postcodeSaveTimer = setTimeout(() => fail("Home Assistant hasn't confirmed the postcode. Please try again."), 15000);
+    try {
+      await this._hass.callService("input_text", "set_value", { entity_id: "input_text.postcode", value });
+      // Wait for the actual entity state update before hiding the input or enabling comparisons.
+      if (this.postcodeSave === request) this.updatePostcodeSetup();
+    } catch {
+      fail("Could not save your postcode. Please try again.");
     }
   }
 
@@ -888,10 +993,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
 
   filterPlans(distributor) {
     this.distributor = distributor;
-    this.postcode = String(this._hass.states["input_text.postcode"]?.state || "").trim();
+    this.postcode = String(this._hass.states["input_text.postcode"]?.state ?? "");
     const postcodeNetworks = /^\d{4}$/.test(this.postcode) ? this.postcodes?.[this.postcode] : null;
     const postcodeMismatch = postcodeNetworks && !Object.keys(postcodeNetworks).some(network => network.toLowerCase() === distributor.toLowerCase());
-    const matching = this.catalogue.filter(plan => emTariffEligiblePlan(plan, distributor, this.postcode, postcodeNetworks) &&
+    const matching = this.catalogue.filter(plan => this.hasValidPostcode() && emTariffEligiblePlan(plan, distributor, this.postcode, postcodeNetworks) &&
       /^(?:(?:NSW|ACT|VIC|QLD|SA|TAS)\/)?[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.json$/.test(plan.file) && !/\s/.test(plan.file));
     const currentLabel = this._hass.states["input_select.other_tariff_plan"]?.state;
     this.currentTariff = currentLabel;
@@ -913,7 +1018,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     location.textContent = /^\d{4}$/.test(this.postcode)
       ? area + " · Postcode " + this.postcode + (postcodeMismatch ? " (check distributor)" : !postcodeNetworks ? " (postcode not verified)" : "")
       : area + " · Set your postcode in Energy Manager to refine available plans.";
-    this.planAvailabilityNotice = postcodeMismatch ? "Your postcode does not match your configured electricity distributor." :
+    this.planAvailabilityNotice = !this.hasValidPostcode() ? "Enter your postcode to see available tariffs." :
+      postcodeMismatch ? "Your postcode does not match your configured electricity distributor." :
       !this.plans.length ? (states.length > 1 ? "Select your current plan in Other tariff settings to identify your state." :
         "No compatible plans match your Home Assistant electricity distributor and postcode.") : "";
     const retailer = this.shadowRoot.querySelector("#tariff-retailer");
@@ -940,7 +1046,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       this.shadowRoot.querySelector("#tariff-selection").textContent =
         maximum ? checked + "/" + maximum + " selected" : "Account tier pending";
       const current = this.form.elements.current.value;
-      this.form.querySelector('button[type="submit"]').disabled = this.busy || this.usageBlocked || !checked || !current || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible;
+      this.form.querySelector('button[type="submit"]').disabled = !this.hasValidPostcode() || this.busy || this.usageBlocked || !checked || !current || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible;
       this.selectionHint.textContent = this.busy ? "" : this.planAvailabilityNotice ||
         (!current ? "Select your current tariff." :
           !checked ? "Choose at least one plan under Alternative tariffs." :
@@ -1053,7 +1159,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   async run(event) {
     event.preventDefault();
     const planIds = [...this.shadowRoot.querySelectorAll("#alternatives input:checked")].map(input => input.value);
-    if (this.busy || this.usageBlocked || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
+    if (!this.hasValidPostcode() || this.busy || this.usageBlocked || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
     const values = new FormData(this.form);
     // Do not submit a billing window different from the one displayed.
     if (values.get("period") === "month" && values.get("month_basis") === "billing") {
