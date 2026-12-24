@@ -16,6 +16,22 @@ function emTariffEligiblePlan(plan, distributor, postcode, postcodeNetworks) {
     return true;
 }
 
+// Highest base feed-in rate of an enabled export period, in AUD/kWh.
+// Do not use the imported battery-discharge enable flag: that is a configurable default.
+function emTariffMaxExportRate(doc) {
+  if (doc?.format !== "energy_manager_custom_tariff" || doc.version !== 2 || !doc.entities) return null;
+  let highest = 0;
+  for (let n = 1; n <= 3; n++) {
+    const enabled = doc.entities["input_boolean.other_export_" + n];
+    if (typeof enabled !== "boolean") return null;
+    if (!enabled) continue;
+    const rate = doc.entities["input_number.other_export_" + n + "_tariff"];
+    if (typeof rate !== "number" || !Number.isFinite(rate)) return null;
+    highest = Math.max(highest, rate);
+  }
+  return highest;
+}
+
 class EnergyManagerTariffSimulator extends HTMLElement {
   setConfig(config) {
     this.config = config;
@@ -30,6 +46,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.usageBlocked = false;
     this.distributor = undefined;
     this.postcode = undefined;
+    this.exportRateCache = new Map();
+    this.exportRateBatch = null;
     this.lastPayload = null;
     this.resultGrid = null;
     this.planPanel = null;
@@ -213,7 +231,17 @@ class EnergyManagerTariffSimulator extends HTMLElement {
                         <option value="time of use">Time of use</option>
                         <option value="ev plan">EV plan</option>
                       </select></label>
+                      <label>Best export rate<select id="tariff-export-rate" aria-describedby="tariff-export-note">
+                        <option value="">Any export rate</option>
+                        <option value="0.10">10¢/kWh or more</option>
+                        <option value="0.15">15¢/kWh or more</option>
+                        <option value="0.20">20¢/kWh or more</option>
+                        <option value="0.25">25¢/kWh or more</option>
+                        <option value="0.30">30¢/kWh or more</option>
+                        <option value="0.40">40¢/kWh or more</option>
+                      </select></label>
                     </div>
+                    <small id="tariff-export-note" role="status" hidden></small>
                     <small id="tariff-location"></small>
                     <div id="alternatives"></div>
                     <div id="tariff-no-matches" hidden>No matching tariffs.</div>
@@ -365,7 +393,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.form.elements.ev_mode.addEventListener("change", dispatchSettingsChanged);
     dispatchSettingsChanged();
     this.shadowRoot.querySelector("#tariff-search").addEventListener("input", () => this.filterChoices());
-    for (const id of ["#tariff-retailer", "#tariff-type"]) {
+    for (const id of ["#tariff-retailer", "#tariff-type", "#tariff-export-rate"]) {
       this.shadowRoot.querySelector(id).addEventListener("change", () => this.filterChoices());
     }
     this.form.elements.current.addEventListener("change", () => this.updateChoices());
@@ -765,6 +793,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       } else if (postcodeResponse.status !== 404) {
         throw new Error("Could not load postcode lookup.");
       }
+      if (this.catalogueCommit !== object.sha) {
+        this.exportRateCache = new Map();
+        this.exportRateBatch = null;
+      }
       this.catalogueCommit = object.sha;
       this.catalogue = index.plans;
       this.filterPlans((this._hass.states["input_select.electricity_distributor"]?.state || "").trim());
@@ -869,14 +901,82 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const options = [...this.shadowRoot.querySelectorAll("#alternatives label")];
     const retailer = this.shadowRoot.querySelector("#tariff-retailer").value;
     const type = this.shadowRoot.querySelector("#tariff-type").value;
+    const minimumExportRate = Number(this.shadowRoot.querySelector("#tariff-export-rate").value);
+    const exportNote = this.shadowRoot.querySelector("#tariff-export-note");
+    const plansByFile = new Map((this.plans || []).map(plan => [plan.file, plan]));
+    const missing = [];
+    let unknown = 0;
+    let retained = 0;
     for (const option of options) {
+      const input = option.querySelector("input");
       const matches = option.dataset.search.includes(search) &&
         (!retailer || option.dataset.retailer === retailer) &&
         (!type || JSON.parse(option.dataset.types).includes(type));
+      let exportMatches = true;
+      if (matches && minimumExportRate > 0) {
+        const plan = plansByFile.get(input.value);
+        // Optional compact catalogue summary. Older indexes have no rate metadata.
+        const indexedRate = plan?.max_export_rate;
+        const rate = typeof indexedRate === "number" && Number.isFinite(indexedRate) && indexedRate >= 0
+          ? indexedRate : this.exportRateCache.get(input.value);
+        exportMatches = typeof rate === "number" && rate >= minimumExportRate;
+        if (rate === undefined) missing.push(input.value);
+        else if (rate === null) unknown++;
+      }
       // Keep selected plans visible, even when the search/filter changes.
-      option.hidden = !matches && !option.querySelector("input").checked;
+      option.hidden = !(matches && exportMatches) && !input.checked;
+      if (input.checked && !(matches && exportMatches) && minimumExportRate > 0) retained++;
     }
-    this.shadowRoot.querySelector("#tariff-no-matches").hidden = options.some(option => !option.hidden);
+    const note = [];
+    if (minimumExportRate > 0) {
+      note.push("Highest feed-in rate; time and export caps may apply.");
+      if (missing.length > 40) {
+        note.push("Export rates are unavailable in the index for " + missing.length + " plans. Narrow the retailer or plan type to check them.");
+      } else if (missing.length) {
+        note.push("Checking export rates…");
+        if (!this.exportRateBatch) this.loadExportRates(missing);
+      }
+      if (unknown) note.push(unknown + " plan(s) with unverified export rates are not shown unless selected.");
+      if (retained) note.push("Previously selected tariffs remain selected.");
+    }
+    exportNote.textContent = note.join(" ");
+    exportNote.hidden = !note.length;
+    this.shadowRoot.querySelector("#tariff-no-matches").hidden =
+      missing.length > 0 || options.some(option => !option.hidden);
+  }
+
+  async loadExportRates(files) {
+    const revision = this.catalogueCommit;
+    const cache = this.exportRateCache;
+    if (!/^[a-f0-9]{40}$/i.test(revision || "") || this.exportRateBatch || files.length > 40) return;
+    // Fetch only already eligible alternatives, only on demand, with bounded concurrency.
+    const eligible = new Set((this.plans || []).map(plan => plan.file));
+    const queue = [...new Set(files)].filter(file => eligible.has(file) && !cache.has(file));
+    const batch = {};
+    this.exportRateBatch = batch;
+    try {
+      const worker = async () => {
+        while (queue.length && this.exportRateBatch === batch && this.catalogueCommit === revision) {
+          const file = queue.shift();
+          try {
+            const url = "https://raw.githubusercontent.com/ha-energymanager/energy-manager-tariffs/" +
+              revision + "/tariffs/" + file.split("/").map(encodeURIComponent).join("/");
+            const response = await fetch(url, typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+              ? {signal: AbortSignal.timeout(15000)} : {});
+            if (!response.ok) throw new Error("Tariff download failed");
+            cache.set(file, emTariffMaxExportRate(await response.json()));
+          } catch {
+            cache.set(file, null);
+          }
+        }
+      };
+      await Promise.all(Array.from({length: Math.min(5, queue.length)}, worker));
+    } finally {
+      if (this.exportRateBatch === batch) {
+        this.exportRateBatch = null;
+        this.filterChoices();
+      }
+    }
   }
 
   async run(event) {
