@@ -15,6 +15,9 @@ energy-manager-layout .em-emergency-title{display:block;font-size:1.05em;margin-
 energy-manager-layout .em-emergency-message{white-space:pre-wrap}
 energy-manager-layout .em-emergency-link{display:inline-block;margin-top:8px;color:var(--primary-text-color);text-decoration:underline;font-weight:600}
 energy-manager-layout .em-emergency-date{font-size:.8em;color:var(--secondary-text-color);margin-top:6px}
+energy-manager-layout .em-emergency-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}
+energy-manager-layout .em-emergency-actions button{white-space:normal;text-align:center;min-height:36px}
+energy-manager-layout .em-emergency-action-error{flex:1 1 100%;color:var(--error-color,#dc2626);font-size:.85em}
 
 energy-manager-layout{display:block;min-width:0}energy-manager-layout *{box-sizing:border-box}
 energy-manager-layout{display:block;min-width:0}energy-manager-layout *{box-sizing:border-box}
@@ -557,6 +560,25 @@ energy-manager-layout .em-hint{font-size:12px;opacity:.75;margin-top:9px}
         panel.append(heading,el('strong','em-emergency-title',String(item.title||'')),el('div','em-emergency-message',String(item.message||'')));
         if(item.action_url){try{const url=new URL(item.action_url);if(url.protocol==='https:'){const link=el('a','em-emergency-link',String(item.action_label||'More information'));link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';panel.append(link);}}catch(e){}}
         if(item.updated_at){const date=new Date(item.updated_at);if(!Number.isNaN(date.getTime()))panel.append(el('div','em-emergency-date','Updated: '+date.toLocaleString()));}
+        if(item.alert_revision&&(item.acknowledgeable===true||Number.isInteger(item.snooze_hours)&&item.snooze_hours>0)){
+          const actions=el('div','em-emergency-actions'),error=el('div','em-emergency-action-error');
+          error.setAttribute('role','status');error.hidden=true;
+          const submit=async mode=>{
+            if(actions.querySelector('button:disabled'))return;
+            const buttons=[...actions.querySelectorAll('button')];
+            buttons.forEach(b=>b.disabled=true);error.hidden=true;
+            try{
+              if(!this._hass?.callWS)throw new Error('Home Assistant connection unavailable');
+              await this._hass.callWS({type:'em_alerts/suppress',alert_id:item.id,revision:item.alert_revision,mode,...(mode==='snooze'?{hours:item.snooze_hours}:{})});
+            }catch(e){
+              error.textContent=e?.message||'Could not hide alert. Please try again.';
+              error.hidden=false;buttons.forEach(b=>b.disabled=false);
+            }
+          };
+          if(item.acknowledgeable===true)actions.append(button('Acknowledge',()=>submit('acknowledge')));
+          if(Number.isInteger(item.snooze_hours)&&item.snooze_hours>0)actions.append(button('Snooze for '+item.snooze_hours+' '+(item.snooze_hours===1?'hour':'hours'),()=>submit('snooze')));
+          actions.append(error);panel.append(actions);
+        }
         host.append(panel);
       }
     }

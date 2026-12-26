@@ -7,15 +7,16 @@ import time
 from pathlib import Path
 
 import aiohttp
+import voluptuous as vol
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval, async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
-from homeassistant.components import persistent_notification
+from homeassistant.components import persistent_notification, websocket_api
 
-from .validation import validate, matches, parse_prerelease, PRERELEASE_BRANCHES, SEVERITIES
+from .validation import validate, matches, parse_prerelease, PRERELEASE_BRANCHES, SEVERITIES, alert_revision, suppression_applies
 
 DOMAIN = "em_alerts"
 ENTITY = "sensor.em_emergency_alerts"
@@ -32,6 +33,7 @@ async def async_setup(hass, config):
     etag = None
     notified = {}
     last_notified = {}
+    suppressed = {}
     last_success = None
     version = None
     stopped = False
@@ -57,13 +59,15 @@ async def async_setup(hass, config):
             etag = saved.get("etag")
             notified = saved.get("notified", {})
             last_notified = saved.get("last_notified", {})
+            suppressed = saved.get("suppressed", {})
+            if not isinstance(suppressed, dict):
+                suppressed = {}
             last_success = saved.get("last_success")
     except (ValueError, TypeError, KeyError, OSError):
         LOGGER.warning("Could not restore emergency alert cache")
-        cache, etag, notified, last_notified, last_success = [], None, {}, {}, None
+        cache, etag, notified, last_notified, suppressed, last_success = [], None, {}, {}, {}, None
 
-    async def publish():
-        nonlocal notified, last_notified
+    async def matching_alerts():
         def state(entity):
             value = hass.states.get(entity)
             return value.state if value and value.state not in ("unknown", "unavailable") else None
@@ -89,12 +93,24 @@ async def async_setup(hass, config):
         site = {"em_version": version, "branch": branch, "prerelease_version": prerelease,
                 "inverter_brand": state("input_select.inverter_brand"),
                 "retailer": state("input_select.electricity_provider"), "integrations": integrations}
-        active = sorted((item for item in cache if matches(item, site)), key=lambda item: SEVERITIES.index(item["severity"]))
+        return sorted((item for item in cache if matches(item, site)), key=lambda item: SEVERITIES.index(item["severity"]))
+
+    async def publish():
+        nonlocal notified, last_notified, suppressed
+        matching = await matching_alerts()
+        now = time.time()
+        next_suppressed = {item["id"]: suppressed[item["id"]] for item in cache if suppression_applies(item, suppressed.get(item["id"]), now)}
+        active = []
+        for item in matching:
+            if item["id"] in next_suppressed:
+                continue
+            if item.get("acknowledgeable") or item.get("snooze_hours"):
+                item = dict(item, alert_revision=alert_revision(item))
+            active.append(item)
         hass.states.async_set(ENTITY, len(active), {"friendly_name": "Energy Manager Emergency Alerts", "alerts": active, "last_success": last_success})
         actionable = {item["id"]: item for item in active if item["severity"] in ("critical", "warning")}
         next_notified = {}
         next_last_notified = {}
-        now = time.time()
         for aid in set(notified) - set(actionable):
             persistent_notification.async_dismiss(hass, "em_alert_" + aid)
         for aid, item in actionable.items():
@@ -109,13 +125,64 @@ async def async_setup(hass, config):
                 last = now
             if repeat is not None:
                 next_last_notified[aid] = last
-        changed = notified != next_notified or last_notified != next_last_notified
+        changed = notified != next_notified or last_notified != next_last_notified or suppressed != next_suppressed
+        suppressed = next_suppressed
         notified = next_notified
         last_notified = next_last_notified
         return changed
 
     async def persist():
-        await store.async_save({"alerts": cache, "etag": etag, "notified": notified, "last_notified": last_notified, "last_success": last_success})
+        await store.async_save({"alerts": cache, "etag": etag, "notified": notified, "last_notified": last_notified, "suppressed": suppressed, "last_success": last_success})
+
+    @websocket_api.websocket_command({
+        vol.Required("type"): "em_alerts/suppress",
+        vol.Required("alert_id"): vol.All(str, vol.Length(min=1, max=80)),
+        vol.Required("revision"): vol.All(str, vol.Length(min=64, max=64)),
+        vol.Required("mode"): vol.In(("acknowledge", "snooze")),
+        vol.Optional("hours"): vol.All(int, vol.Range(min=1, max=8760)),
+    })
+    @websocket_api.async_response
+    async def ws_suppress(_hass, connection, msg):
+        async with lock:
+            if stopped:
+                connection.send_error(msg["id"], "unavailable", "Alert component is stopping")
+                return
+            aid = msg["alert_id"]
+            item = next((item for item in await matching_alerts() if item["id"] == aid), None)
+            now = time.time()
+            if item is None or alert_revision(item) != msg["revision"]:
+                connection.send_error(msg["id"], "stale_alert", "Alert changed or is no longer applicable")
+                return
+            mode = msg["mode"]
+            if (mode == "acknowledge" and not item.get("acknowledgeable")) or (mode == "snooze" and not item.get("snooze_hours")):
+                connection.send_error(msg["id"], "not_allowed", "This action is not permitted for the alert")
+                return
+            if mode == "snooze" and msg.get("hours") != item["snooze_hours"]:
+                connection.send_error(msg["id"], "stale_alert", "Snooze duration changed")
+                return
+            if suppression_applies(item, suppressed.get(aid), now):
+                connection.send_result(msg["id"])
+                return
+            record = {"revision": msg["revision"], "mode": mode}
+            if mode == "snooze":
+                record.update(hours=item["snooze_hours"], until=now + item["snooze_hours"] * 3600)
+            previous = suppressed.get(aid)
+            suppressed[aid] = record
+            try:
+                await persist()
+            except OSError:
+                if previous is None:
+                    suppressed.pop(aid, None)
+                else:
+                    suppressed[aid] = previous
+                connection.send_error(msg["id"], "save_failed", "Could not save alert preference")
+                return
+            if await publish():
+                try:
+                    await persist()
+                except OSError:
+                    LOGGER.warning("Could not save emergency alert cache")
+            connection.send_result(msg["id"])
 
     async def poll(_now=None):
         nonlocal cache, etag, last_success, version
@@ -178,6 +245,7 @@ async def async_setup(hass, config):
             await persist()
         except OSError:
             LOGGER.warning("Could not save emergency alert cache")
+    websocket_api.async_register_command(hass, ws_suppress)
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop)
     @callback
     def schedule(_event=None):

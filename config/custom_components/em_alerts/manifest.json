@@ -4,7 +4,8 @@
   "version": "2.2.0",
   "documentation": "https://github.com/ha-energymanager/ha-energymanager",
   "dependencies": [
-    "persistent_notification"
+    "persistent_notification",
+    "websocket_api"
   ],
   "iot_class": "cloud_polling",
   "codeowners": []
