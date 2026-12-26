@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 import re
+import hashlib
+import json
 from urllib.parse import urlsplit
 
 from packaging.specifiers import SpecifierSet
@@ -60,11 +62,16 @@ def validate(payload):
             if value is not None:
                 timestamp(value)
             clean[key] = value
-        if "repeat_hours" in item:
-            repeat = item["repeat_hours"]
-            if type(repeat) is not int or not 1 <= repeat <= 8760:
-                raise ValueError("Invalid repeat_hours")
-            clean["repeat_hours"] = repeat
+        if "acknowledgeable" in item:
+            if type(item["acknowledgeable"]) is not bool:
+                raise ValueError("Invalid acknowledgeable")
+            clean["acknowledgeable"] = item["acknowledgeable"]
+        for key in ("repeat_hours", "snooze_hours"):
+            if key in item:
+                hours = item[key]
+                if type(hours) is not int or not 1 <= hours <= 8760:
+                    raise ValueError("Invalid " + key)
+                clean[key] = hours
         targets = item.get("targets", {"all": True})
         if not isinstance(targets, dict) or not targets or set(targets) - TARGETS:
             raise ValueError("Invalid targets")
@@ -114,3 +121,22 @@ def matches(item, site, now=None):
         elif str(site.get(key, "")).casefold() not in [v.casefold() for v in value]:
             return False
     return True
+
+
+def alert_revision(item):
+    content = [item[key] for key in ("severity", "title", "message", "action_label", "action_url")]
+    return hashlib.sha256(json.dumps(content).encode("utf-8")).hexdigest()
+
+
+def suppression_applies(item, record, now):
+    if not isinstance(record, dict) or not item["active"] or record.get("revision") != alert_revision(item):
+        return False
+    if item["expires_at"] and timestamp(item["expires_at"]).timestamp() <= now:
+        return False
+    if record.get("mode") == "acknowledge":
+        return item.get("acknowledgeable") is True
+    if record.get("mode") == "snooze":
+        hours = item.get("snooze_hours")
+        until = record.get("until")
+        return hours is not None and record.get("hours") == hours and type(until) in (int, float) and now < until <= now + hours * 3600
+    return False
