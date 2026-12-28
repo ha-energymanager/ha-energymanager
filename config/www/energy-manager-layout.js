@@ -6,7 +6,7 @@
   if (customElements.get(TAG)) return;
   const CSS = `
 energy-manager-layout .em-emergency-alerts[hidden]{display:none}
-energy-manager-layout .em-emergency-alert{--em-alert:#b45309;background:var(--card-background-color,var(--ha-card-background));color:var(--primary-text-color);border:2px solid var(--em-alert);border-inline-start-width:6px;border-radius:10px;padding:12px 16px;margin:8px 0 12px;overflow-wrap:anywhere}
+energy-manager-layout .em-emergency-alert{--em-alert:#b45309;--em-alert-base:var(--card-background-color,var(--ha-card-background,var(--primary-background-color,#fff)));background:var(--em-alert-base);background:color-mix(in srgb,var(--em-alert) 8%,var(--em-alert-base));color:var(--primary-text-color);border:2px solid var(--em-alert);border-inline-start-width:6px;border-radius:10px;padding:12px 16px;margin:8px 0 12px;overflow-wrap:anywhere}
 energy-manager-layout .em-emergency-alert.critical{--em-alert:var(--error-color,#dc2626)}
 energy-manager-layout .em-emergency-alert.info{--em-alert:var(--info-color,#2563eb)}
 energy-manager-layout .em-emergency-alert.success{--em-alert:var(--success-color,#15803d)}
@@ -17,6 +17,9 @@ energy-manager-layout .em-emergency-link{display:inline-block;margin-top:8px;col
 energy-manager-layout .em-emergency-date{font-size:.8em;color:var(--secondary-text-color);margin-top:6px}
 energy-manager-layout .em-emergency-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}
 energy-manager-layout .em-emergency-actions button{white-space:normal;text-align:center;min-height:36px}
+energy-manager-layout .em-emergency-alert button{background:transparent;background:color-mix(in srgb,var(--em-alert) 8%,var(--em-alert-base));border:2px solid var(--em-alert);color:var(--primary-text-color);font-weight:600}
+energy-manager-layout .em-emergency-alert button:not(:disabled):hover{background:color-mix(in srgb,var(--em-alert) 16%,var(--em-alert-base))}
+energy-manager-layout .em-emergency-alert button:focus-visible{outline:2px solid var(--em-alert);outline-offset:2px}
 energy-manager-layout .em-emergency-action-error{flex:1 1 100%;color:var(--error-color,#dc2626);font-size:.85em}
 
 energy-manager-layout{display:block;min-width:0}energy-manager-layout *{box-sizing:border-box}
