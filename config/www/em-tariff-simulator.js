@@ -978,7 +978,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     if (![startUtc,endUtc].every(Number.isFinite) || startUtc >= endUtc ||
         endUtc - startUtc > 366 * 86400000)
       return {available:false, reason:"Select a period of up to 366 days."};
-    return {available:true, start_utc:new Date(startUtc).toISOString(), end_utc:new Date(endUtc).toISOString()};
+    return {available:true, start_utc:new Date(startUtc).toISOString().replace(".000Z", "Z"), end_utc:new Date(endUtc).toISOString().replace(".000Z", "Z")};
   }
 
   updateCustomDateFields(bounds, preview = false) {
