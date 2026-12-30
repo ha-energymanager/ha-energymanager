@@ -325,6 +325,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
                   <option value="last_year" data-premium>Last year</option>
                   <option value="season" data-premium>Completed season</option>
                   <option value="month" data-premium>Selected month</option>
+                  <option value="custom" data-premium>Custom date range</option>
                 </select>
               </label>
               <label>EV charging
@@ -350,6 +351,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
               </select></label>
               <label>Month<select name="month" disabled></select></label>
             </div>
+            <div id="custom-period-settings" class="fields" hidden>
+              <label>Start date<input name="custom_start" type="date" required disabled></label>
+              <label>End date (inclusive)<input name="custom_end" type="date" required disabled></label>
+            </div>
+            <small id="custom-period-note" role="status" hidden></small>
             <div id="quality-warning" role="status" hidden></div>
             <div class="fields" id="ev-settings" hidden>
               <label id="ev-power" hidden>EV charger limit (kW)
@@ -428,6 +434,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.form.elements.season_year.addEventListener("change", () => this.updateSeasonChoices());
     this.form.elements.month_basis.addEventListener("change", () => this.updateSeasonChoices());
     this.form.elements.month.addEventListener("change", () => this.updateSeasonChoices());
+    for (const name of ["custom_start", "custom_end"]) {
+      this.form.elements[name].addEventListener("change", () => this.updateSeasonChoices());
+    }
     this.fields = [
       ["capacity_kwh", "Battery capacity (kWh)", "", "any", "input_number.battery_capacity"],
       ["charge_limit_w", "Charge limit (W)", "", 1, "input_number.inverter_max_charge_power"],
@@ -911,6 +920,92 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.updateChoices();
   }
 
+  localDateKey(instant) {
+    const parts = this.tariffDateFormat({year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(instant);
+    const get = type => parts.find(part => part.type === type).value;
+    return get("year") + "-" + get("month") + "-" + get("day");
+  }
+
+  shiftDateKey(day, days) {
+    const value = Date.parse(day + "T00:00:00Z");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(value) ||
+        new Date(value).toISOString().slice(0,10) !== day) return "";
+    return new Date(value + days * 86400000).toISOString().slice(0,10);
+  }
+
+  localMidnightUtc(day) {
+    if (!this.shiftDateKey(day, 0)) return NaN;
+    const target = Date.parse(day + "T00:00:00Z");
+    const format = this.tariffDateFormat({year:"numeric", month:"2-digit", day:"2-digit",
+      hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
+    let instant = target;
+    for (let i = 0; i < 4; i++) {
+      const parts = Object.fromEntries(format.formatToParts(instant).map(p => [p.type, p.value]));
+      const represented = Date.UTC(Number(parts.year), Number(parts.month)-1, Number(parts.day),
+        Number(parts.hour), Number(parts.minute), Number(parts.second));
+      const difference = target - represented;
+      if (!difference) return instant;
+      instant += difference;
+    }
+    return NaN;
+  }
+
+  customDateBounds(preview = false) {
+    const yesterday = this.shiftDateKey(this.localDateKey(Date.now()), -1);
+    if (preview) return {min:this.shiftDateKey(yesterday,-364), max:yesterday};
+    if (this.coverage?.simulator_reason) return {reason:this.coverage.simulator_reason};
+    const first = Date.parse(this.coverage?.data_start_utc);
+    const last = Date.parse(this.coverage?.data_end_utc);
+    const history = Date.parse(this.coverage?.history_start_utc);
+    if (![first,last,history].every(Number.isFinite) || last <= Math.max(first,history))
+      return {reason:"No saved data is available for a custom period."};
+    const min = this.localDateKey(Math.max(first,history));
+    const max = [yesterday, this.localDateKey(last-1)].sort()[0];
+    return min <= max ? {min,max} : {reason:"No completed dates are available."};
+  }
+
+  validateCustomRange(bounds = this.customDateBounds()) {
+    const {custom_start:start, custom_end:end} = this.form.elements;
+    if (bounds.reason) return {available:false, reason:bounds.reason};
+    if (!this.shiftDateKey(start.value,0) || !this.shiftDateKey(end.value,0))
+      return {available:false, reason:"Select a start and end date."};
+    if (start.value > end.value)
+      return {available:false, reason:"End date must be on or after the start date."};
+    if (start.value < bounds.min || end.value > bounds.max)
+      return {available:false, reason:"Select dates within your available history."};
+    const startUtc = this.localMidnightUtc(start.value);
+    const endUtc = this.localMidnightUtc(this.shiftDateKey(end.value,1));
+    if (![startUtc,endUtc].every(Number.isFinite) || startUtc >= endUtc ||
+        endUtc - startUtc > 366 * 86400000)
+      return {available:false, reason:"Select a period of up to 366 days."};
+    return {available:true, start_utc:new Date(startUtc).toISOString(), end_utc:new Date(endUtc).toISOString()};
+  }
+
+  updateCustomDateFields(bounds, preview = false) {
+    const {period, custom_start:start, custom_end:end} = this.form.elements;
+    const active = period.value === "custom";
+    this.shadowRoot.querySelector("#custom-period-settings").hidden = !active;
+    const note = this.shadowRoot.querySelector("#custom-period-note");
+    note.hidden = !active;
+    start.disabled = end.disabled = !active;
+    if (!active) return;
+    if (!bounds.reason) {
+      for (const input of [start,end]) {
+        input.min = bounds.min;
+        input.max = bounds.max;
+      }
+      if (!start.value && !end.value) {
+        start.value = [bounds.min, this.shiftDateKey(bounds.max,-6)].sort().pop();
+        end.value = bounds.max;
+      }
+    }
+    const range = this.validateCustomRange(bounds);
+    note.textContent = range.available
+      ? preview ? "Preview only." : "Data availability and quality are checked when you run the comparison."
+      : range.reason;
+    return range;
+  }
+
   updatePreviewPeriods() {
     const { period, season, season_year: year, month_basis: basis, month } = this.form.elements;
     for (const option of period.options) {
@@ -925,6 +1020,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.shadowRoot.querySelector("#month-settings").hidden = !monthly;
     season.disabled = year.disabled = !seasonal;
     basis.disabled = month.disabled = !monthly;
+    this.updateCustomDateFields(this.customDateBounds(true), true);
     // These dates demonstrate the controls only. No coverage or actual period
     // eligibility is implied; the server returns that only to Premium users.
     const now = new Date();
@@ -967,12 +1063,14 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const seasons = this.coverage.seasons ?? {};
     const seasonAvailable = Object.values(seasons).some(years => years.length);
     const reasons = new Map();
+    const customBounds = this.customDateBounds();
     for (const option of period.options) {
       option.dataset.label ??= option.textContent;
       const state = this.coverage.periods[option.value];
       const reason = option.value === "season"
         ? this.account !== "premium" ? "Premium only." :
           seasonAvailable ? "" : this.coverage.simulator_reason || this.coverage.season_reason || "No completed season meets data-quality requirements."
+        : option.value === "custom" ? customBounds.reason || ""
         : state?.available ? "" : state?.reason || "Unavailable.";
       option.disabled = Boolean(reason);
       option.textContent = option.dataset.label + (reason ? " · " + reason : "");
@@ -1038,6 +1136,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       month.value = rows.some(m=>m.key===selected && m.available) ? selected : rows.find(m=>m.available)?.key || "";
       q = rows.find(m=>m.key===month.value);
     }
+    const customRange = this.updateCustomDateFields(customBounds);
+    if (period.value === "custom") q = customRange;
     this.periodEligible = Boolean(period.value && (q ? q.available : seasonal && year.value));
     const warning = this.shadowRoot.querySelector("#quality-warning");
     const warnings = q?.warnings || [];
@@ -1310,6 +1410,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const planIds = [...this.shadowRoot.querySelectorAll("#alternatives input:checked")].map(input => input.value);
     if (!this.hasValidPostcode() || this.busy || this.usageBlocked || this.account !== "premium" || !this.coverage || !this.form.elements.period.value || !this.periodEligible || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
     const values = new FormData(this.form);
+    const customRange = values.get("period") === "custom" ? this.validateCustomRange() : null;
+    if (customRange && !customRange.available) {
+      this.updateSeasonChoices();
+      return;
+    }
     // Do not submit a billing window different from the one displayed.
     if (values.get("period") === "month" && values.get("month_basis") === "billing") {
       const day = Number(this._hass?.states?.["input_number.billing_day"]?.state);
@@ -1372,7 +1477,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
             ...(values.has("ev_power_kw") ? { power_kw: Number(values.get("ev_power_kw")),
               site_import_limit_w: Number(values.get("grid_import_limit_w")) } : {})
           },
-          ...(values.get("period") ? { period: values.get("period") } : {}),
+          ...(customRange ? {start_utc:customRange.start_utc, end_utc:customRange.end_utc}
+            : values.get("period") ? { period: values.get("period") } : {}),
           ...(values.get("period") === "season" ? {
             season: values.get("season"), season_year: Number(values.get("season_year"))
           } : {}),
