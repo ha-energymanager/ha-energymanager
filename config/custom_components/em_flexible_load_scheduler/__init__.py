@@ -41,6 +41,9 @@ MAX_FORECAST_SECONDS = 72 * 3600
 MAX_ACTIVE = 12
 MAX_FAVOURITES = 20
 HISTORY = 10
+POWER_CHECK_DELAY = 120
+POWER_CHECK_RETRY = 60
+POWER_CHECK_MIN_FRACTION = 0.5
 MANUAL_SKIP = "Today's run was skipped manually."
 
 UPCOMING_DEFAULTS = dict.fromkeys((
@@ -102,6 +105,7 @@ APPROVAL = {
     },
     vol.Required("start_automation"): str,
     vol.Required("stop_automation"): str,
+    vol.Optional("power_sensor"): vol.Match(r"^sensor\.[a-z0-9_]+$"),
 }
 
 
@@ -120,6 +124,7 @@ FAVOURITE_SETTINGS = {
     vol.Required("weekdays"): vol.All([vol.In(range(7))], vol.Length(max=7)),
     vol.Required("start_automation"): str,
     vol.Required("stop_automation"): str,
+    vol.Optional("power_sensor"): vol.Match(r"^sensor\.[a-z0-9_]+$"),
 }
 FAVOURITE_NAME = vol.All(str, vol.Length(min=1, max=80))
 
@@ -514,6 +519,7 @@ class Scheduler:
             "supports_future_day_search": True,
             "supports_72h_forecast": True,
             "supports_favourites": True,
+            "supports_power_verification": True,
             "supports_must_run_fallback": True,
             "supports_not_before": True,
             "supports_daily_not_before": True,
@@ -962,7 +968,7 @@ class Scheduler:
         intervals, reserved, args = self.edit_forecast(item, now)
         changed = any(item.get(key) != original.get(key) for key in (
             "name", "power", "duration", "source", "timing", "policy", "search",
-            "start_automation", "stop_automation", "not_before", "daily_not_before", "daily_finish_by",
+            "start_automation", "stop_automation", "power_sensor", "not_before", "daily_not_before", "daily_finish_by",
         )) or (item["policy"] != "search" and item["deadline"] != original["deadline"])
         current = await self.estimate_edit_schedule(original, intervals, reserved, args, saved=True)
         draft = self.prepare_search(item, now, original) if changed and item["policy"] == "search" else item
@@ -1195,6 +1201,7 @@ class Scheduler:
                 name=item["name"], power=item["power"], duration=duration, source=item["source"],
                 timing=item["timing"], policy=item["policy"], start=None, deadline=deadline or midnight,
                 start_automation=item["start_automation"], stop_automation=item["stop_automation"],
+                **({"power_sensor": item["power_sensor"]} if item.get("power_sensor") else {}),
                 **({"earliest": int(earliest), "not_before": rule["not_before"]} if valid and rule.get("not_before") else {}),
                 approval={"start": None}, created=now, actual_start=None, stop_at=None,
                 status=status, note=note, start_failed=False,
@@ -1250,16 +1257,80 @@ class Scheduler:
                 self.timer = async_track_point_in_utc_time(
                     self.hass, self.request_tick, datetime.fromtimestamp(time() + 30, UTC))
 
+    def check_device_power(self, job, now, remaining, warnings):
+        """Observe a running load without changing its scheduling or automation state."""
+        entity = job.get("power_sensor")
+        started = job.get("actual_start")
+        if not entity or started is None:
+            return
+        check = job.get("power_verification", {})
+        if check.get("status") in ("verified", "warning"):
+            return
+        due = check.get("retry_at", started + POWER_CHECK_DELAY)
+        if due >= job["stop_at"]:
+            return  # Never check after the device was scheduled to stop.
+        if now < due:
+            remaining.append(due)
+            return
+
+        state = self.hass.states.get(entity)
+        unit = state.attributes.get("unit_of_measurement") if state is not None else None
+        measured_w = None
+        if unit in ("W", "kW"):
+            try:
+                value = float(state.state) * (1000 if unit == "kW" else 1)
+                if isfinite(value):
+                    measured_w = value
+            except (TypeError, ValueError, OverflowError):
+                pass
+        expected_w = job["power"] * 1000
+        if measured_w is not None and measured_w >= expected_w * POWER_CHECK_MIN_FRACTION:
+            job["power_verification"] = dict(status="verified", checked_at=now, measured_w=measured_w)
+            return
+        if check.get("status") != "retry" and now + POWER_CHECK_RETRY < job["stop_at"]:
+            retry_at = now + POWER_CHECK_RETRY
+            job["power_verification"] = dict(status="retry", retry_at=retry_at)
+            remaining.append(retry_at)
+            return
+
+        if measured_w is None:
+            message = f"Unable to verify device power: {entity} did not provide a valid W or kW reading."
+        else:
+            message = (f"Device power is low: measured {measured_w:.0f} W; "
+                       f"expected {expected_w:.0f} W (less than 50% of expected power).")
+        message += " Check the device and its start automation."
+        job["power_verification"] = dict(status="warning", checked_at=now, measured_w=measured_w, message=message)
+        warnings.append((job["id"], job["name"], message))
+
+    async def notify_device_power(self, job_id, name, message):
+        try:
+            await self.hass.services.async_call(
+                "persistent_notification", "create",
+                {"title": "Energy Manager – Device verification warning",
+                 "message": f"{name}: {message}",
+                 "notification_id": f"em_load_power_{job_id}"},
+                blocking=True,
+            )
+        except Exception:
+            LOGGER.exception("Could not create device power verification notification for %s", job_id)
+
     async def tick(self):
         now = time()
         jobs = deepcopy(self.jobs)
         stops = []
         remaining = []
+        power_warnings = []
         for job in jobs.values():
             if job["status"] not in {"starting", "running"}:
                 continue
             if job["stop_at"] > now:
                 remaining.append(job["stop_at"])
+                if job["status"] == "running" and job.get("power_sensor"):
+                    try:
+                        self.check_device_power(job, now, remaining, power_warnings)
+                    except Exception:
+                        LOGGER.exception("Could not verify device power for %s", job["id"])
+                        remaining.append(now + 30)
             elif job["stop_automation"]:
                 job.update(status="stopping")
                 stops.append(job["id"])
@@ -1270,6 +1341,9 @@ class Scheduler:
         await self.commit(jobs)
         for job_id in stops:
             self.dispatch(job_id, "stop")
+        for job_id, name, message in power_warnings:
+            self.hass.async_create_background_task(
+                self.notify_device_power(job_id, name, message), f"{DOMAIN} verify power {job_id}")
 
         jobs = deepcopy(self.jobs)
         if self.repeats:

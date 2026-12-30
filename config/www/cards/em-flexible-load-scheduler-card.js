@@ -842,6 +842,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
             <div class="automation-options" hidden>
               <label>Start automation<select data-field="start_automation" required></select></label>
               <label>Stop automation (optional)<select data-field="stop_automation"></select></label>
+              <label hidden title="Checks the device power after the start automation. Low or unavailable readings raise a warning only.">Device power sensor (optional)<select data-field="power_sensor"></select></label>
               <label>Timing<select data-field="timing">
                 <option value="fixed">Fixed</option><option value="flexible">Flexible</option>
               </select></label>
@@ -1058,6 +1059,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     for (const field of ["start_automation", "stop_automation"]) {
       input(field).addEventListener("focus", () => this._populateAutomations(row));
     }
+    input("power_sensor").addEventListener("focus", () => this._populatePowerSensors(row));
     const updateScheduleFields = () => {
       const enabled = input("enabled").checked;
       const repeated = enabled && input("cadence").value === "repeated";
@@ -1105,6 +1107,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       for (const field of ["name", "power", "source", "timing", "policy", "start_automation", "stop_automation"]) {
         input(field).value = job[field];
       }
+      this._populatePowerSensors(row, job.power_sensor ?? "");
       this._editing = { row, job };
     }
     if (favourite) {
@@ -1127,6 +1130,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
         }
         select.value = entity;
       }
+      this._populatePowerSensors(row, settings.power_sensor ?? "");
       row.favouriteId = favourite.id ?? null;
       row.querySelector(".favourite-name").value = favourite.name ?? "";
     }
@@ -1160,6 +1164,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       search_days: value("search_days") === "unlimited" ? null : Number(value("search_days")),
       weekdays: Array.from(row.querySelectorAll(".weekday-options input:checked"), item => Number(item.value)),
       start_automation: value("start_automation"), stop_automation: value("stop_automation"),
+      ...(this._backend?.supports_power_verification && value("power_sensor") ? { power_sensor: value("power_sensor") } : {}),
     };
   }
 
@@ -1227,6 +1232,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       source: job.source, enabled: true, timing: job.timing, policy: job.policy, cadence: "once",
       search_days: job.search ? job.search.days : 3, weekdays: [],
       start_automation: job.start_automation, stop_automation: job.stop_automation,
+      ...(job.power_sensor ? { power_sensor: job.power_sensor } : {}),
     };
     const row = this._addLoad(null, { name: job.name, settings });
     row.scrollIntoView({ block: "nearest" });
@@ -1308,6 +1314,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       source: item.source, enabled: true, timing: item.timing, policy: item.policy,
       cadence: "repeated", search_days: 3, weekdays: [...rule.days],
       start_automation: item.start_automation, stop_automation: item.stop_automation,
+      ...(item.power_sensor ? { power_sensor: item.power_sensor } : {}),
     };
     for (const row of this._get("editors").children) row.hidden = true;
     this._get("add").hidden = true;
@@ -1364,6 +1371,28 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
       }
       select.value = previous;
     }
+    this._populatePowerSensors(row);
+  }
+
+  _populatePowerSensors(row, selected) {
+    const select = row.querySelector('[data-field="power_sensor"]');
+    const supported = Boolean(this._backend?.supports_power_verification);
+    select.closest("label").hidden = !supported;
+    select.disabled = !supported;
+    const previous = selected ?? select.value;
+    const choices = Object.values(this._hass?.states ?? {})
+      .filter(state => state.entity_id.startsWith("sensor.") &&
+        ["W", "kW"].includes(state.attributes?.unit_of_measurement))
+      .map(state => [state.entity_id, state.attributes.friendly_name || state.entity_id,
+        state.attributes.unit_of_measurement])
+      .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
+    select.replaceChildren(new Option("None", ""));
+    for (const [id, name, unit] of choices) select.add(new Option(name + " (" + unit + ") · " + id, id));
+    // Preserve a saved choice if it has since disappeared or changed unit.
+    if (previous && !choices.some(([id]) => id === previous)) {
+      select.add(new Option(previous + " (unavailable or not W/kW)", previous));
+    }
+    select.value = previous;
   }
 
   _connectScheduler() {
@@ -1375,7 +1404,8 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
     this._subscription = subscription;
     connection.subscribeMessage(data => {
       if (this._subscription !== subscription) return;
-      const filtersLoaded = !this._backend?.automation_exclusions && data.automation_exclusions;
+      const filtersLoaded = (!this._backend?.automation_exclusions && data.automation_exclusions) ||
+        this._backend?.supports_power_verification !== data.supports_power_verification;
       this._backend = data;
       if (filtersLoaded) {
         for (const row of this._get("editors").children) {
@@ -1458,6 +1488,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
         enabled, timing, repeat, policy, search,
         start_automation: value("start_automation"),
         stop_automation: value("stop_automation"),
+        ...(this._backend?.supports_power_verification && value("power_sensor") ? { power_sensor: value("power_sensor") } : {}),
         problem,
       };
     });
@@ -1745,6 +1776,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
           name: row.name, power: row.power, duration: row.duration / 1000, source: row.source,
           timing: row.timing, policy: row.policy, repeat: row.repeat,
           start_automation: row.start_automation, stop_automation: row.stop_automation,
+          ...(row.power_sensor ? { power_sensor: row.power_sensor } : {}),
         } });
       } else if (row.search) {
         if (!backend?.supports_future_day_search) issues.push(label + "Update the Home Assistant scheduler to search future days.");
@@ -1752,6 +1784,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
           name: row.name, power: row.power, duration: row.duration / 1000, source: row.source,
           timing: row.timing, policy: row.policy, search: row.search,
           start_automation: row.start_automation, stop_automation: row.stop_automation,
+          ...(row.power_sensor ? { power_sensor: row.power_sensor } : {}),
         } });
       } else if (!edit && horizon === null) {
         issues.push(label + "Wait for an up-to-date forecast before scheduling this load.");
@@ -1780,6 +1813,7 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
             source: row.source, timing: row.timing, policy: row.policy, start: start === null ? null : Math.floor(start / 1000),
             deadline: Math.floor(deadline / 1000), ...(row.daily_not_before ? { ...(row.not_before ? { not_before: row.not_before } : {}), ...(row.daily_finish_by ? { daily_finish_by: row.daily_finish_by } : {}), daily_not_before: true } :
               row.not_before ? { not_before: row.not_before, earliest: Math.floor(row.earliest / 1000) } : {}), start_automation: row.start_automation, stop_automation: row.stop_automation,
+            ...(row.power_sensor ? { power_sensor: row.power_sensor } : {}),
           },
         });
       }
@@ -2046,6 +2080,23 @@ class EmFlexibleLoadSchedulerCard extends HTMLElement {
         note.textContent = [note.textContent, "Indicative forecast — re-evaluated before starting."].filter(Boolean).join(" ");
       }
       summary.append(title, time, note);
+      if (job.power_verification?.status === "warning") {
+        const warning = document.createElement("div");
+        warning.className = "must-run-warning";
+        warning.textContent = "⚠ " + job.power_verification.message;
+        summary.append(warning);
+      } else if (job.power_sensor) {
+        const verification = document.createElement("small");
+        const check = job.power_verification;
+        if (check?.status === "verified") {
+          verification.textContent = "Power verified · " + Math.round(check.measured_w) + " W";
+        } else if (job.status === "running") {
+          verification.textContent = check?.status === "retry" ? "Rechecking device power…" : "Device power verification pending";
+        } else if (job.status === "completed") {
+          verification.textContent = "Device power was not verified before the run ended.";
+        }
+        if (verification.textContent) summary.append(verification);
+      }
       if (job.source_warning && !["cancelled", "skipped"].includes(job.status) && !job.cancel_requested) {
         const warning = document.createElement("div");
         const informational = mustRun(job) && !["failed", "stop_failed"].includes(job.status);
