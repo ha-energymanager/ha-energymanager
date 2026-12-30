@@ -260,7 +260,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
             <div id="sim-access-note" role="status" aria-live="polite">Verifying your Energy Manager subscription…</div>
             <div id="sim-premium-preview" hidden>
               <div class="premium-label"><ha-icon icon="mdi:lock" aria-hidden="true"></ha-icon> Preview mode · Premium required to run comparisons</div>
-              <p>Explore the available tariffs, select up to four alternatives and configure your scenarios below. Subscribe for $10 AUD/month to compare estimated electricity bills, export credits and potential savings using your energy history.</p>
+              <p>Explore the available tariffs, select up to four alternatives and configure your scenarios below. Subscribe to Premium to compare estimated electricity bills, export credits and potential savings using your own energy history.</p>
             </div>
             <button id="sim-access-retry" type="button" hidden>Refresh subscription status</button>
           </section>
