@@ -468,6 +468,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const charging = document.createElement("label");
     charging.innerHTML = '<span><input name="charging" type="checkbox" checked> Allow grid charging</span>';
     settings.append(charging);
+    const dynamicCharging = document.createElement("label");
+    dynamicCharging.innerHTML = '<span><input name="dynamic_charging" type="checkbox" disabled> Dynamic charging</span>';
+    settings.append(dynamicCharging);
+    this.form.elements.dynamic_charging.addEventListener("input", () => this.editedFields.add("dynamic_charging"));
     const dispatchSettingsChanged = () => {
       const batteryGridCharging = this.form.elements.charging.checked;
       const shiftingEv = ["day", "night"].includes(this.form.elements.ev_mode.value);
@@ -572,6 +576,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     return {dynamic_reserve:dynamic, strategy, periods};
   }
 
+  readDynamicCharging() {
+    const state = this._hass?.states?.["input_boolean.dynamic_charging"]?.state;
+    if (state !== "on" && state !== "off") return null;
+    return this.editedFields?.has("dynamic_charging")
+      ? this.form.elements.dynamic_charging.checked : state === "on";
+  }
+
   readSolarScenario() {
     const input = this.form.elements.solar_array_kw;
     const existing = this.solarReferenceKw;
@@ -591,10 +602,15 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const strategy = !config ? "Export settings unavailable" :
       !config.periods.some(p => p.enabled) ? "Battery export off" :
       config.dynamic_reserve ? "Dynamic reserve · " + labels[config.strategy] : "Configured export reserves";
+    const dynamicCharging = this.readDynamicCharging();
+    const dynamicInput = this.form.elements.dynamic_charging;
+    dynamicInput.disabled = dynamicCharging === null;
+    dynamicInput.indeterminate = dynamicCharging === null;
+    if (dynamicCharging !== null) dynamicInput.checked = dynamicCharging;
     const solarInput = this.form.elements.solar_array_kw;
     const solarSize = solarInput && !solarInput.disabled && solarInput.value !== "" ? Number(solarInput.value) : NaN;
     this.shadowRoot.querySelector("#settings-overview").textContent =
-      [Number.isFinite(solarSize) ? new Intl.NumberFormat("en-AU").format(solarSize) + " kW solar" : "", value > 0 ? new Intl.NumberFormat("en-AU").format(value) + " kWh battery" : "", strategy].filter(Boolean).join(" · ");
+      [Number.isFinite(solarSize) ? new Intl.NumberFormat("en-AU").format(solarSize) + " kW solar" : "", value > 0 ? new Intl.NumberFormat("en-AU").format(value) + " kWh battery" : "", dynamicCharging === null ? "Dynamic charging unavailable" : "Dynamic charging " + (dynamicCharging ? "on" : "off"), strategy].filter(Boolean).join(" · ");
     const summary = this.shadowRoot.querySelector("#export-settings-summary");
     if (summary) summary.textContent = config ?
       strategy + " · " + config.periods.map((p,i) => "Period " + (i+1) + ": " +
@@ -1448,6 +1464,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       this.showResult({status:"error", message:"Check your Home Assistant battery export settings and try again."});
       return;
     }
+    const dynamicCharging = this.readDynamicCharging();
+    if (dynamicCharging === null) {
+      this.shadowRoot.querySelector("#battery-settings").open = true;
+      this.showResult({status:"error", message:"Home Assistant Dynamic Charging setting is unavailable. Check input_boolean.dynamic_charging and try again."});
+      return;
+    }
     this.jobId = null;
     const randomBytes = crypto.getRandomValues(new Uint8Array(16));
     const hex = Array.from(randomBytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -1471,6 +1493,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
           plan_ids: planIds, current_plan_id: currentPlan,
           response_format: "dashboard", catalogue_commit: this.catalogueCommit,
           scheduled_export: exportSettings.periods.some(p => p.enabled), export_settings: exportSettings, battery,
+          dynamic_charging: dynamicCharging,
           ...(solar ? {solar} : {}),
           ev: {
             mode: values.get("ev_mode"),
@@ -1975,6 +1998,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       show(assumptions, "Excluded recorded EV charging · " + kwh(report.ev.recorded_kwh));
     }
     show(assumptions, "Supply charge · " + currency.format(report.daily_supply_charge_aud) + " per day");
+    if (typeof report.policy?.dynamic_charging === "boolean") {
+      show(assumptions, "Dynamic charging · " + (report.policy.dynamic_charging ? "On" : "Off"));
+    }
     show(assumptions, "Grid charging to peak · " + (report.policy?.grid_charge_to_peak
       ? number.format(report.policy?.peak_target_soc_pct) + "% battery target" : "Off"));
     if (report.policy?.export_reserve_strategy) {
