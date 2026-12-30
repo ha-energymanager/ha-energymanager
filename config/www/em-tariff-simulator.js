@@ -74,15 +74,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         #quality-warning,.quality-warning { color:var(--sim-muted); font-size:.84rem; line-height:1.45; font-weight:400; padding:5px 0; }
         #quality-warning[data-blocking="true"] { color:var(--warning-color,#e6a23c); border:1px solid currentColor; border-radius:8px; padding:10px; }
         h2,h3,h4,p,dl { margin:0; }
-        #sim-access { padding:clamp(18px,3cqi,32px); display:grid; gap:14px; max-width:760px; width:100%; }
-        #sim-premium-preview { display:grid; gap:12px; }
-        #sim-access h3 { font-size:1.4rem; }
-        #sim-access p { color:var(--sim-muted); line-height:1.5; }
-        #sim-access ul { margin:0; padding-inline-start:22px; display:grid; gap:8px; }
-        #sim-access li::marker { color:var(--sim-accent); }
-        #sim-access .premium-label { display:inline-flex; align-items:center; gap:6px; color:var(--sim-credit); font-size:.86rem; font-weight:700; }
-        #sim-access .premium-price { padding-top:14px; border-top:1px solid var(--sim-rule); font-size:1.08rem; }
-        #sim-access-retry { justify-self:start; }
+        #sim-access { padding:14px 18px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; width:100%; }
+        #sim-premium-preview { flex:1; min-width:min(100%,260px); display:grid; gap:5px; }
+        #sim-access p { color:var(--sim-muted); line-height:1.45; font-size:.9rem; }
+        #sim-access .premium-label { display:inline-flex; align-items:center; gap:6px; color:var(--sim-credit); font-size:.94rem; font-weight:700; }
+        #sim-access .premium-label ha-icon { --mdc-icon-size:18px; }
+        #sim-access-note { flex-basis:100%; font-size:.9rem; }
+        #sim-access-retry { flex:none; min-height:36px; font-size:.85rem; }
         .layout { width:min(1320px,calc(100% - 48px)); margin-inline:auto; padding:36px 0 28px; display:grid; gap:20px; }
         .hero h2 { font-size:clamp(1.8rem,3.2cqi,2.65rem); letter-spacing:-.044em; line-height:1.08; }
         .hero p { margin-top:7px; color:var(--sim-muted); }
@@ -261,17 +259,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
           <section id="sim-access" class="surface" aria-label="Simulator access">
             <div id="sim-access-note" role="status" aria-live="polite">Verifying your Energy Manager subscription…</div>
             <div id="sim-premium-preview" hidden>
-              <div class="premium-label"><ha-icon icon="mdi:lock" aria-hidden="true"></ha-icon> Premium only</div>
-              <h3>Find the right electricity plan for your home</h3>
-              <p>Compare electricity plans using your own historical energy consumption, generation and battery operation.</p>
-              <ul>
-                <li>Compare your current tariff with up to four alternatives.</li>
-                <li>Analyse up to 12 months of available historical data, including seasonal and monthly comparisons.</li>
-                <li>Explore battery, solar and EV charging scenarios.</li>
-                <li>See estimated costs, export credits and potential savings for each plan.</li>
-              </ul>
-              <div class="premium-price"><strong>Energy Manager Premium · $10 AUD/month</strong></div>
-              <p>Subscribe to Energy Manager Premium to unlock the Tariff Simulator.</p>
+              <div class="premium-label"><ha-icon icon="mdi:lock" aria-hidden="true"></ha-icon> Preview mode · Premium required to run comparisons</div>
+              <p>Explore the available tariffs, select up to four alternatives and configure your scenarios below. Subscribe for $10 AUD/month to compare estimated electricity bills, export credits and potential savings using your energy history.</p>
             </div>
             <button id="sim-access-retry" type="button" hidden>Refresh subscription status</button>
           </section>
@@ -609,7 +598,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.toggleAttribute("data-em-dark", hass?.themes?.darkMode === true);
     if (!this.form || !hass?.states) return;
     this.checkAccount(hass);
-    if (this.account !== "premium") return;
+    if (!this.canBrowseSimulator()) return;
     this.updatePostcodeSetup();
     const state = entity => hass.states[entity]?.state;
     const numberState = entity => {
@@ -643,15 +632,17 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       if (Number.isFinite(value)) this.form.elements[name].value = value;
     }
     this.updateSettingsOverview();
-    const response = hass.states["sensor.em_tariff_simulator_result"]?.attributes;
-    const payload = this.readResultPayload(response?.payload);
-    if (response?.request_id && payload && (!this.requestId || String(response.request_id) === this.requestId ||
-        (this.jobId && String(payload.job_id) === this.jobId)) &&
-        response.payload !== this.lastPayload) {
-      this.requestId = String(payload.existing_request_id ?? response.request_id);
-      this.lastPayload = response.payload;
-      if (payload.job_id != null) this.jobId = String(payload.job_id);
-      this.showResult(payload);
+    if (this.account === "premium") {
+      const response = hass.states["sensor.em_tariff_simulator_result"]?.attributes;
+      const payload = this.readResultPayload(response?.payload);
+      if (response?.request_id && payload && (!this.requestId || String(response.request_id) === this.requestId ||
+          (this.jobId && String(payload.job_id) === this.jobId)) &&
+          response.payload !== this.lastPayload) {
+        this.requestId = String(payload.existing_request_id ?? response.request_id);
+        this.lastPayload = response.payload;
+        if (payload.job_id != null) this.jobId = String(payload.job_id);
+        this.showResult(payload);
+      }
     }
     const distributor = (state("input_select.electricity_distributor") || "").trim();
     const postcode = String(state("input_text.postcode") ?? "");
@@ -701,7 +692,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   async savePostcode() {
-    if (this.account !== "premium") return;
+    if (!this.canBrowseSimulator()) return;
     const entity = this._hass?.states?.["input_text.postcode"];
     const input = this.shadowRoot?.querySelector("#postcode-input");
     const value = input?.value ?? "";
@@ -742,9 +733,15 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     return payload && typeof payload === "object" ? payload : null;
   }
 
+  canBrowseSimulator() {
+    return this.account === "free" || this.account === "premium";
+  }
+
   setSimulatorAccess(tier, message = "") {
+    const previousTier = this.account;
     this.account = tier;
     const premium = tier === "premium";
+    const browse = this.canBrowseSimulator();
     this.shadowRoot.querySelector("#sim-access").hidden = premium;
     this.shadowRoot.querySelector("#sim-premium-preview").hidden = tier !== "free";
     const note = this.shadowRoot.querySelector("#sim-access-note");
@@ -753,10 +750,14 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const retry = this.shadowRoot.querySelector("#sim-access-retry");
     retry.hidden = premium || (!message && tier !== "free");
     retry.disabled = this.coveragePending;
-    for (const selector of ["#job-callout", "form", ".results-area", ".estimate"]) {
+    for (const selector of ["#job-callout", ".results-area"]) {
       this.shadowRoot.querySelector(selector).hidden = !premium;
     }
-    this.form.inert = !premium;
+    this.form.hidden = !browse;
+    this.shadowRoot.querySelector(".estimate").hidden = !browse;
+    this.form.inert = !browse;
+    const run = this.form.querySelector('button[type="submit"]');
+    run.textContent = tier === "free" ? "Run comparison · Premium" : "Run comparison";
     if (premium) return;
     this.coverage = null;
     this.periodEligible = false;
@@ -775,10 +776,22 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.shadowRoot.querySelector("#unavailable").replaceChildren();
     this.resultGrid = null;
     this.planPanel = null;
-    this.form.querySelector('button[type="submit"]').disabled = true;
-    for (const option of this.form.elements.period.options) option.disabled = true;
-    this.shadowRoot.querySelector("#alternatives").replaceChildren();
-    this.exportRateBatch = null;
+    run.disabled = true;
+    this.shadowRoot.querySelector("#usage-note").textContent = "";
+    const warning = this.shadowRoot.querySelector("#quality-warning");
+    warning.textContent = "";
+    warning.hidden = true;
+    this.shadowRoot.querySelector("#period-note").replaceChildren();
+    this.retryCoverage.hidden = true;
+    if (tier === "free") {
+      this.accountStatus.textContent = "";
+      this.coverageNote.textContent = "Preview only. Actual data coverage and eligible dates are checked when you subscribe to Premium.";
+      this.updatePreviewPeriods();
+      if (previousTier !== "free") this.updateChoices();
+    } else {
+      for (const option of this.form.elements.period.options) option.disabled = true;
+      this.exportRateBatch = null;
+    }
   }
 
   checkAccount(hass) {
@@ -841,7 +854,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const requestId = "coverage-" + (globalThis.crypto?.randomUUID?.() ?? String(Date.now()));
     this.accountRequest = requestId;
     this.accountAnswered = false;
-    this.retryCoverage.hidden = false;
+    this.retryCoverage.hidden = this.account === "free";
     this.retryCoverage.disabled = true;
     this.shadowRoot.querySelector("#sim-access-retry").disabled = true;
     if (this.account !== "premium") {
@@ -850,7 +863,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       note.textContent = "Verifying your Energy Manager subscription…";
     }
     this.accountStatus.textContent = this.coverage ? "Refreshing saved data coverage…" : "Verifying simulator account…";
-    if (!this.coverage) this.coverageNote.textContent = "Checking saved data…";
+    if (!this.coverage && this.account !== "free") this.coverageNote.textContent = "Checking saved data…";
     this.accountTimer = setTimeout(() => {
       if (this.accountRequest === requestId && !this.accountAnswered) {
         this.coveragePending = false;
@@ -898,7 +911,57 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.updateChoices();
   }
 
+  updatePreviewPeriods() {
+    const { period, season, season_year: year, month_basis: basis, month } = this.form.elements;
+    for (const option of period.options) {
+      option.dataset.label ??= option.textContent;
+      option.textContent = option.dataset.label;
+      option.disabled = false;
+    }
+    if (!period.value) period.selectedIndex = 0;
+    const seasonal = period.value === "season";
+    const monthly = period.value === "month";
+    this.shadowRoot.querySelector("#season-settings").hidden = !seasonal;
+    this.shadowRoot.querySelector("#month-settings").hidden = !monthly;
+    season.disabled = year.disabled = !seasonal;
+    basis.disabled = month.disabled = !monthly;
+    // These dates demonstrate the controls only. No coverage or actual period
+    // eligibility is implied; the server returns that only to Premium users.
+    const now = new Date();
+    if (seasonal) {
+      for (const option of season.options) option.disabled = false;
+      if (!season.value) season.selectedIndex = 0;
+      const selected = year.value;
+      const currentYear = now.getFullYear();
+      const years = [currentYear, currentYear - 1];
+      year.replaceChildren(...years.map(y => new Option(season.value === "summer" ? y + "–" + (y + 1) : String(y), String(y))));
+      year.value = years.map(String).includes(selected) ? selected : String(years[0]);
+    }
+    if (monthly) {
+      for (const option of basis.options) {
+        option.disabled = false;
+        option.textContent = option.value === "billing" ? "Billing period" : "Calendar month";
+      }
+      if (!basis.value) basis.selectedIndex = 0;
+      const selected = month.value;
+      const fmt = new Intl.DateTimeFormat("en-AU", {month:"long",year:"numeric",timeZone:"UTC"});
+      const options = Array.from({length:12}, (_,i) => {
+        const date = new Date(Date.UTC(now.getFullYear(), now.getMonth() - i - 1, 1));
+        const key = date.getUTCFullYear() + "-" + String(date.getUTCMonth() + 1).padStart(2,"0");
+        const label = fmt.format(date);
+        return new Option(basis.value === "billing" ? "Period ending " + label : label,key);
+      });
+      month.replaceChildren(...options);
+      month.value = options.some(o=>o.value===selected) ? selected : options[0].value;
+    }
+    this.periodEligible = false;
+  }
+
   updateSeasonChoices() {
+    if (this.account === "free") {
+      this.updatePreviewPeriods();
+      return;
+    }
     if (!this.coverage) return;
     const { period, season, season_year: year, month_basis: basis, month } = this.form.elements;
     const seasons = this.coverage.seasons ?? {};
@@ -985,7 +1048,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   async loadCatalogue() {
-    if (this.account !== "premium") return;
+    if (!this.canBrowseSimulator()) return;
     this.catalogueLoading = true;
     try {
       const ref = await fetch("https://api.github.com/repos/ha-energymanager/energy-manager-tariffs/git/ref/heads/main-v2",
@@ -1018,7 +1081,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       }
       this.catalogueCommit = object.sha;
       this.catalogue = index.plans;
-      if (this.account === "premium") this.filterPlans((this._hass.states["input_select.electricity_distributor"]?.state || "").trim());
+      if (this.canBrowseSimulator()) this.filterPlans((this._hass.states["input_select.electricity_distributor"]?.state || "").trim());
     } catch (error) {
       this.catalogueFailed = true;
       this.selectionHint.textContent = "";
@@ -1072,7 +1135,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   filterPlans(distributor) {
-    if (this.account !== "premium") return;
+    if (!this.canBrowseSimulator()) return;
     this.distributor = distributor;
     this.postcode = String(this._hass.states["input_text.postcode"]?.state ?? "");
     const postcodeNetworks = /^\d{4}$/.test(this.postcode) ? this.postcodes?.[this.postcode] : null;
@@ -1099,6 +1162,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     location.textContent = /^\d{4}$/.test(this.postcode)
       ? area + " · Postcode " + this.postcode + (postcodeMismatch ? " (check distributor)" : !postcodeNetworks ? " (postcode not verified)" : "")
       : area + " · Set your postcode in Energy Manager to refine available plans.";
+    if (state && this.hasValidPostcode() && !postcodeMismatch) {
+      location.textContent += " · " + this.plans.length + " compatible plans";
+    }
     this.planAvailabilityNotice = !this.hasValidPostcode() ? "Enter your postcode to see available tariffs." :
       postcodeMismatch ? "Your postcode does not match your configured electricity distributor." :
       !this.plans.length ? (states.length > 1 ? "Select your current plan in Other tariff settings to identify your state." :
@@ -1120,7 +1186,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const container = this.shadowRoot.querySelector("#alternatives");
     const selected = new Set([...container.querySelectorAll("input:checked")].map(input => input.value));
     container.replaceChildren();
-    const maximum = this.account === "premium" ? 4 : 0;
+    const maximum = this.canBrowseSimulator() ? 4 : 0;
     const refresh = () => {
       const checked = container.querySelectorAll("input:checked").length;
       for (const input of container.querySelectorAll("input")) input.disabled = !maximum || (!input.checked && checked >= maximum);
@@ -1158,7 +1224,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   filterChoices() {
-    if (this.account !== "premium") return;
+    if (!this.canBrowseSimulator()) return;
     const search = this.shadowRoot.querySelector("#tariff-search").value.trim().toLowerCase();
     const options = [...this.shadowRoot.querySelectorAll("#alternatives label")];
     const retailer = this.shadowRoot.querySelector("#tariff-retailer").value;
@@ -1240,6 +1306,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
 
   async run(event) {
     event.preventDefault();
+    if (this.account !== "premium") return;
     const planIds = [...this.shadowRoot.querySelectorAll("#alternatives input:checked")].map(input => input.value);
     if (!this.hasValidPostcode() || this.busy || this.usageBlocked || this.account !== "premium" || !this.coverage || !this.form.elements.period.value || !this.periodEligible || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
     const values = new FormData(this.form);
