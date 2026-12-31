@@ -316,6 +316,7 @@
         .replace('CT:','Curtailment:')
         .replace('EREM:','Export Remaining:')
         .replace('TA:','Tiered export period: ')
+        .replace('SA:','Target: ')
       %}
       {% set translated_content = translated_content
         .replace('CTD:','Curtailment: Disabled (User override)')
