@@ -74,6 +74,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
         #quality-warning,.quality-warning { color:var(--sim-muted); font-size:.84rem; line-height:1.45; font-weight:400; padding:5px 0; }
         #quality-warning[data-blocking="true"] { color:var(--warning-color,#e6a23c); border:1px solid currentColor; border-radius:8px; padding:10px; }
         h2,h3,h4,p,dl { margin:0; }
+        #sim-access { padding:14px 18px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; width:100%; }
+        #sim-premium-preview { flex:1; min-width:min(100%,260px); display:grid; gap:5px; }
+        #sim-access p { color:var(--sim-muted); line-height:1.45; font-size:.9rem; }
+        #sim-access .premium-label { display:inline-flex; align-items:center; gap:6px; color:var(--sim-credit); font-size:.94rem; font-weight:700; }
+        #sim-access .premium-label ha-icon { --mdc-icon-size:18px; }
+        #sim-access-note { flex-basis:100%; font-size:.9rem; }
+        #sim-access-retry { flex:none; min-height:36px; font-size:.85rem; }
         .layout { width:min(1320px,calc(100% - 48px)); margin-inline:auto; padding:36px 0 28px; display:grid; gap:20px; }
         .hero h2 { font-size:clamp(1.8rem,3.2cqi,2.65rem); letter-spacing:-.044em; line-height:1.08; }
         .hero p { margin-top:7px; color:var(--sim-muted); }
@@ -249,11 +256,19 @@ class EnergyManagerTariffSimulator extends HTMLElement {
             <h2>Tariff Simulator</h2>
             <p>Compare plans using your household energy history.</p>
           </div>
-          <div id="job-callout">
+          <section id="sim-access" class="surface" aria-label="Simulator access">
+            <div id="sim-access-note" role="status" aria-live="polite">Verifying your Energy Manager subscription…</div>
+            <div id="sim-premium-preview" hidden>
+              <div class="premium-label"><ha-icon icon="mdi:lock" aria-hidden="true"></ha-icon> Preview mode · Premium required to run comparisons</div>
+              <p>Explore the available tariffs, select up to four alternatives and configure your scenarios below. Subscribe to Premium to compare estimated electricity bills, export credits and potential savings using your own energy history.</p>
+            </div>
+            <button id="sim-access-retry" type="button" hidden>Refresh subscription status</button>
+          </section>
+          <div id="job-callout" hidden>
             <div id="job-status" role="status" aria-live="polite"></div>
             <button id="cancel-comparison" type="button" hidden>Cancel comparison</button>
           </div>
-          <form class="surface">
+          <form class="surface" hidden inert>
             <div id="postcode-setup" hidden>
               <div class="postcode-controls">
                 <label>Postcode
@@ -310,6 +325,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
                   <option value="last_year" data-premium>Last year</option>
                   <option value="season" data-premium>Completed season</option>
                   <option value="month" data-premium>Selected month</option>
+                  <option value="custom" data-premium>Custom date range</option>
                 </select>
               </label>
               <label>EV charging
@@ -335,6 +351,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
               </select></label>
               <label>Month<select name="month" disabled></select></label>
             </div>
+            <div id="custom-period-settings" class="fields" hidden>
+              <label>Start date<input name="custom_start" type="date" required disabled></label>
+              <label>End date (inclusive)<input name="custom_end" type="date" required disabled></label>
+            </div>
+            <small id="custom-period-note" role="status" hidden></small>
             <div id="quality-warning" role="status" hidden></div>
             <div class="fields" id="ev-settings" hidden>
               <label id="ev-power" hidden>EV charger limit (kW)
@@ -372,17 +393,18 @@ class EnergyManagerTariffSimulator extends HTMLElement {
               </div>
             </details>
           </form>
-          <section class="results-area" aria-label="Comparison results">
+          <section class="results-area" aria-label="Comparison results" hidden>
             <div id="status" role="status" aria-live="polite"></div>
             <aside id="unavailable" aria-label="Tariffs unavailable for comparison"></aside>
             <div id="results"></div>
           </section>
-          <aside class="estimate" aria-label="About this estimate">
+          <aside class="estimate" aria-label="About this estimate" hidden>
             <p><strong>This is an estimate, not financial advice.</strong> The simulator uses your recorded solar generation, household electricity use and EV charging where available, together with your battery and inverter settings. It models each tariff over the same period. When grid charging is enabled, it favours the cheapest available import rates for battery charging. Battery export is modelled using your export settings, selected reserve strategy, solar forecasts and historical household demand. Your actual bill may differ if your usage, solar generation, tariff rates or system behaviour change.</p>
           </aside>
         </div>
       </ha-card>`;
     this.form = this.shadowRoot.querySelector("form");
+    this.shadowRoot.querySelector("#sim-access-retry").addEventListener("click", () => this.requestCoverage(this._hass));
     const postcodeInput = this.shadowRoot.querySelector("#postcode-input");
     postcodeInput.addEventListener("input", () => {
       this.postcodeSaveError = "";
@@ -412,10 +434,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.form.elements.season_year.addEventListener("change", () => this.updateSeasonChoices());
     this.form.elements.month_basis.addEventListener("change", () => this.updateSeasonChoices());
     this.form.elements.month.addEventListener("change", () => this.updateSeasonChoices());
+    for (const name of ["custom_start", "custom_end"]) {
+      this.form.elements[name].addEventListener("change", () => this.updateSeasonChoices());
+    }
     this.fields = [
       ["capacity_kwh", "Battery capacity (kWh)", "", "any", "input_number.battery_capacity"],
-      ["charge_limit_w", "Charge limit (W)", "", 1, "input_number.inverter_max_charge_power"],
-      ["discharge_limit_w", "Discharge limit (W)", "", 1, "input_number.inverter_max_discharge_power"],
+      ["charge_limit_w", "Charge limit (W)", "", 1, "input_number.battery_charge_power_hardlimit"],
+      ["discharge_limit_w", "Discharge limit (W)", "", 1, "input_number.battery_discharge_power_hardlimit"],
       ["export_limit_w", "Export limit (W)", "", 1, "input_number.inverter_export_power_hardlimit"],
       ["min_soc_pct", "Minimum SOC (%)", "", "any"],
       ["max_soc_pct", "Maximum SOC (%)", 100, 1, "input_number.inverter_max_soc"],
@@ -443,6 +468,10 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const charging = document.createElement("label");
     charging.innerHTML = '<span><input name="charging" type="checkbox" checked> Allow grid charging</span>';
     settings.append(charging);
+    const dynamicCharging = document.createElement("label");
+    dynamicCharging.innerHTML = '<span><input name="dynamic_charging" type="checkbox" disabled> Dynamic charging</span>';
+    settings.append(dynamicCharging);
+    this.form.elements.dynamic_charging.addEventListener("input", () => this.editedFields.add("dynamic_charging"));
     const dispatchSettingsChanged = () => {
       const batteryGridCharging = this.form.elements.charging.checked;
       const shiftingEv = ["day", "night"].includes(this.form.elements.ev_mode.value);
@@ -486,8 +515,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.observeLayout();
     this.placePlanSummary();
     if (this._hass && this.form) {
-      this.updatePostcodeSetup();
-      this.checkAccount(this._hass);
+      this.hass = this._hass;
     }
   }
 
@@ -502,6 +530,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     clearTimeout(this.accountTimer);
     this.coveragePending = false;
     this.accountRequest = null;
+    if (this.form) this.setSimulatorAccess(null, "Verifying your Energy Manager subscription…");
   }
 
   observeLayout() {
@@ -547,6 +576,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     return {dynamic_reserve:dynamic, strategy, periods};
   }
 
+  readDynamicCharging() {
+    const state = this._hass?.states?.["input_boolean.dynamic_charging"]?.state;
+    if (state !== "on" && state !== "off") return null;
+    return this.editedFields?.has("dynamic_charging")
+      ? this.form.elements.dynamic_charging.checked : state === "on";
+  }
+
   readSolarScenario() {
     const input = this.form.elements.solar_array_kw;
     const existing = this.solarReferenceKw;
@@ -566,10 +602,15 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const strategy = !config ? "Export settings unavailable" :
       !config.periods.some(p => p.enabled) ? "Battery export off" :
       config.dynamic_reserve ? "Dynamic reserve · " + labels[config.strategy] : "Configured export reserves";
+    const dynamicCharging = this.readDynamicCharging();
+    const dynamicInput = this.form.elements.dynamic_charging;
+    dynamicInput.disabled = dynamicCharging === null;
+    dynamicInput.indeterminate = dynamicCharging === null;
+    if (dynamicCharging !== null) dynamicInput.checked = dynamicCharging;
     const solarInput = this.form.elements.solar_array_kw;
     const solarSize = solarInput && !solarInput.disabled && solarInput.value !== "" ? Number(solarInput.value) : NaN;
     this.shadowRoot.querySelector("#settings-overview").textContent =
-      [Number.isFinite(solarSize) ? new Intl.NumberFormat("en-AU").format(solarSize) + " kW solar" : "", value > 0 ? new Intl.NumberFormat("en-AU").format(value) + " kWh battery" : "", strategy].filter(Boolean).join(" · ");
+      [Number.isFinite(solarSize) ? new Intl.NumberFormat("en-AU").format(solarSize) + " kW solar" : "", value > 0 ? new Intl.NumberFormat("en-AU").format(value) + " kWh battery" : "", dynamicCharging === null ? "Dynamic charging unavailable" : "Dynamic charging " + (dynamicCharging ? "on" : "off"), strategy].filter(Boolean).join(" · ");
     const summary = this.shadowRoot.querySelector("#export-settings-summary");
     if (summary) summary.textContent = config ?
       strategy + " · " + config.periods.map((p,i) => "Period " + (i+1) + ": " +
@@ -581,6 +622,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this._hass = hass;
     this.toggleAttribute("data-em-dark", hass?.themes?.darkMode === true);
     if (!this.form || !hass?.states) return;
+    this.checkAccount(hass);
+    if (!this.canBrowseSimulator()) return;
     this.updatePostcodeSetup();
     const state = entity => hass.states[entity]?.state;
     const numberState = entity => {
@@ -605,6 +648,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       numberState("input_number.inverter_reserved_soc_backup")
     ].filter(value => Number.isFinite(value) && value >= 0 && value <= 100);
     const defaults = {
+      grid_import_limit_w: state("input_select.em_ev_site_phases") === "3" ? 43470 : 14490,
       min_soc_pct: socFloors.length ? Math.max(...socFloors) : NaN,
       target_soc_pct: Number(this.config.battery?.max_soc_pct ?? state("input_number.inverter_max_soc"))
     };
@@ -614,17 +658,18 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       if (Number.isFinite(value)) this.form.elements[name].value = value;
     }
     this.updateSettingsOverview();
-    const response = hass.states["sensor.em_tariff_simulator_result"]?.attributes;
-    const payload = this.readResultPayload(response?.payload);
-    if (response?.request_id && payload && (!this.requestId || String(response.request_id) === this.requestId ||
-        (this.jobId && String(payload.job_id) === this.jobId)) &&
-        response.payload !== this.lastPayload) {
-      this.requestId = String(payload.existing_request_id ?? response.request_id);
-      this.lastPayload = response.payload;
-      if (payload.job_id != null) this.jobId = String(payload.job_id);
-      this.showResult(payload);
+    if (this.account === "premium") {
+      const response = hass.states["sensor.em_tariff_simulator_result"]?.attributes;
+      const payload = this.readResultPayload(response?.payload);
+      if (response?.request_id && payload && (!this.requestId || String(response.request_id) === this.requestId ||
+          (this.jobId && String(payload.job_id) === this.jobId)) &&
+          response.payload !== this.lastPayload) {
+        this.requestId = String(payload.existing_request_id ?? response.request_id);
+        this.lastPayload = response.payload;
+        if (payload.job_id != null) this.jobId = String(payload.job_id);
+        this.showResult(payload);
+      }
     }
-    this.checkAccount(hass);
     const distributor = (state("input_select.electricity_distributor") || "").trim();
     const postcode = String(state("input_text.postcode") ?? "");
     if (!this.catalogue && !this.catalogueLoading && !this.catalogueFailed) this.loadCatalogue();
@@ -673,6 +718,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   async savePostcode() {
+    if (!this.canBrowseSimulator()) return;
     const entity = this._hass?.states?.["input_text.postcode"];
     const input = this.shadowRoot?.querySelector("#postcode-input");
     const value = input?.value ?? "";
@@ -713,6 +759,67 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     return payload && typeof payload === "object" ? payload : null;
   }
 
+  canBrowseSimulator() {
+    return this.account === "free" || this.account === "premium";
+  }
+
+  setSimulatorAccess(tier, message = "") {
+    const previousTier = this.account;
+    this.account = tier;
+    const premium = tier === "premium";
+    const browse = this.canBrowseSimulator();
+    this.shadowRoot.querySelector("#sim-access").hidden = premium;
+    this.shadowRoot.querySelector("#sim-premium-preview").hidden = tier !== "free";
+    const note = this.shadowRoot.querySelector("#sim-access-note");
+    note.textContent = message;
+    note.hidden = !message;
+    const retry = this.shadowRoot.querySelector("#sim-access-retry");
+    retry.hidden = premium || (!message && tier !== "free");
+    retry.disabled = this.coveragePending;
+    for (const selector of ["#job-callout", ".results-area"]) {
+      this.shadowRoot.querySelector(selector).hidden = !premium;
+    }
+    this.form.hidden = !browse;
+    this.shadowRoot.querySelector(".estimate").hidden = !browse;
+    this.form.inert = !browse;
+    const run = this.form.querySelector('button[type="submit"]');
+    run.textContent = tier === "free" ? "Run comparison · Premium" : "Run comparison";
+    if (premium) return;
+    this.coverage = null;
+    this.periodEligible = false;
+    this.usageBlocked = false;
+    this.busy = false;
+    this.cancelling = false;
+    this.requestId = null;
+    this.jobId = null;
+    this.jobPhase = null;
+    this.lastPayload = null;
+    for (const timer of [this.submitTimer, this.cancelTimer, this.usageTimer]) clearTimeout(timer);
+    this.cancelButton.hidden = true;
+    this.jobStatus.textContent = "";
+    this.status.textContent = "";
+    this.shadowRoot.querySelector("#results").replaceChildren();
+    this.shadowRoot.querySelector("#unavailable").replaceChildren();
+    this.resultGrid = null;
+    this.planPanel = null;
+    run.disabled = true;
+    this.shadowRoot.querySelector("#usage-note").textContent = "";
+    const warning = this.shadowRoot.querySelector("#quality-warning");
+    warning.textContent = "";
+    warning.hidden = true;
+    this.shadowRoot.querySelector("#period-note").replaceChildren();
+    this.retryCoverage.hidden = true;
+    if (tier === "free") {
+      this.accountStatus.textContent = "";
+      this.coverageNote.textContent = "Preview only. Actual data coverage and eligible dates are checked when you subscribe to Premium.";
+      this.updatePreviewPeriods();
+      if (previousTier !== "free") this.updateChoices();
+    } else {
+      for (const option of this.form.elements.period.options) option.disabled = true;
+      this.exportRateBatch = null;
+    }
+  }
+
   checkAccount(hass) {
     if (!this.isConnected) return;
     if (!this.accountRequest) {
@@ -720,7 +827,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       return;
     }
     if (!this.coveragePending && this.accountAnswered && Date.now() >= this.coverageDueAt &&
-        !this.busy && !document.hidden) {
+        !document.hidden) {
       this.requestCoverage(hass);
       return;
     }
@@ -734,8 +841,11 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.scheduleCoverageRefresh();
     const payload = this.readResultPayload(attrs.coverage_json) ?? this.readResultPayload(attrs.payload);
     const tier = payload?.account || attrs.account;
-    this.account = ["free", "premium"].includes(tier) ? tier : null;
-    if (sensor.state !== "ok" || !this.account || !payload?.periods || typeof payload.periods !== "object") {
+    if (tier === "free" && (sensor.state === "ok" || payload?.code === "premium_required")) {
+      this.setSimulatorAccess("free");
+      return;
+    }
+    if (sensor.state !== "ok" || tier !== "premium" || !payload?.periods || typeof payload.periods !== "object") {
       this.coverage = null;
       for (const option of this.form.elements.period.options) option.disabled = true;
       this.showCoverageError(payload?.message === "Invalid API key." ? "Invalid API key." :
@@ -743,6 +853,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       this.updateChoices();
       return;
     }
+    this.setSimulatorAccess("premium");
     this.coverage = payload;
     this.accountStatus.textContent = payload.quota_available === false
       ? "Could not check remaining runs. The server checks your limit when you submit." : "";
@@ -769,10 +880,16 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const requestId = "coverage-" + (globalThis.crypto?.randomUUID?.() ?? String(Date.now()));
     this.accountRequest = requestId;
     this.accountAnswered = false;
-    this.retryCoverage.hidden = false;
+    this.retryCoverage.hidden = this.account === "free";
     this.retryCoverage.disabled = true;
+    this.shadowRoot.querySelector("#sim-access-retry").disabled = true;
+    if (this.account !== "premium") {
+      const note = this.shadowRoot.querySelector("#sim-access-note");
+      note.hidden = false;
+      note.textContent = "Verifying your Energy Manager subscription…";
+    }
     this.accountStatus.textContent = this.coverage ? "Refreshing saved data coverage…" : "Verifying simulator account…";
-    if (!this.coverage) this.coverageNote.textContent = "Checking saved data…";
+    if (!this.coverage && this.account !== "free") this.coverageNote.textContent = "Checking saved data…";
     this.accountTimer = setTimeout(() => {
       if (this.accountRequest === requestId && !this.accountAnswered) {
         this.coveragePending = false;
@@ -796,12 +913,13 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.coverageDueAt = Date.now() + 15 * 60 * 1000;
     if (!this.isConnected) return;
     this.coverageRefreshTimer = setTimeout(() => {
-      if (this.isConnected && !this.busy && !document.hidden) this.requestCoverage(this._hass);
+      if (this.isConnected && !document.hidden) this.requestCoverage(this._hass);
       else if (this.isConnected) this.scheduleCoverageRefresh();
     }, 15 * 60 * 1000);
   }
 
   showCoverageError(message) {
+    this.setSimulatorAccess(null, message);
     this.accountStatus.textContent = message;
     this.coverageNote.textContent = this.coverage ? "Last saved coverage may be out of date." : "Saved data coverage is unavailable.";
     this.retryCoverage.hidden = false;
@@ -819,18 +937,157 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     this.updateChoices();
   }
 
+  localDateKey(instant) {
+    const parts = this.tariffDateFormat({year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(instant);
+    const get = type => parts.find(part => part.type === type).value;
+    return get("year") + "-" + get("month") + "-" + get("day");
+  }
+
+  shiftDateKey(day, days) {
+    const value = Date.parse(day + "T00:00:00Z");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(value) ||
+        new Date(value).toISOString().slice(0,10) !== day) return "";
+    return new Date(value + days * 86400000).toISOString().slice(0,10);
+  }
+
+  localMidnightUtc(day) {
+    if (!this.shiftDateKey(day, 0)) return NaN;
+    const target = Date.parse(day + "T00:00:00Z");
+    const format = this.tariffDateFormat({year:"numeric", month:"2-digit", day:"2-digit",
+      hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
+    let instant = target;
+    for (let i = 0; i < 4; i++) {
+      const parts = Object.fromEntries(format.formatToParts(instant).map(p => [p.type, p.value]));
+      const represented = Date.UTC(Number(parts.year), Number(parts.month)-1, Number(parts.day),
+        Number(parts.hour), Number(parts.minute), Number(parts.second));
+      const difference = target - represented;
+      if (!difference) return instant;
+      instant += difference;
+    }
+    return NaN;
+  }
+
+  customDateBounds(preview = false) {
+    const yesterday = this.shiftDateKey(this.localDateKey(Date.now()), -1);
+    if (preview) return {min:this.shiftDateKey(yesterday,-364), max:yesterday};
+    if (this.coverage?.simulator_reason) return {reason:this.coverage.simulator_reason};
+    const first = Date.parse(this.coverage?.data_start_utc);
+    const last = Date.parse(this.coverage?.data_end_utc);
+    const history = Date.parse(this.coverage?.history_start_utc);
+    if (![first,last,history].every(Number.isFinite) || last <= Math.max(first,history))
+      return {reason:"No saved data is available for a custom period."};
+    const min = this.localDateKey(Math.max(first,history));
+    const max = [yesterday, this.localDateKey(last-1)].sort()[0];
+    return min <= max ? {min,max} : {reason:"No completed dates are available."};
+  }
+
+  validateCustomRange(bounds = this.customDateBounds()) {
+    const {custom_start:start, custom_end:end} = this.form.elements;
+    if (bounds.reason) return {available:false, reason:bounds.reason};
+    if (!this.shiftDateKey(start.value,0) || !this.shiftDateKey(end.value,0))
+      return {available:false, reason:"Select a start and end date."};
+    if (start.value > end.value)
+      return {available:false, reason:"End date must be on or after the start date."};
+    if (start.value < bounds.min || end.value > bounds.max)
+      return {available:false, reason:"Select dates within your available history."};
+    const startUtc = this.localMidnightUtc(start.value);
+    const endUtc = this.localMidnightUtc(this.shiftDateKey(end.value,1));
+    if (![startUtc,endUtc].every(Number.isFinite) || startUtc >= endUtc ||
+        endUtc - startUtc > 366 * 86400000)
+      return {available:false, reason:"Select a period of up to 366 days."};
+    return {available:true, start_utc:new Date(startUtc).toISOString().replace(".000Z", "Z"), end_utc:new Date(endUtc).toISOString().replace(".000Z", "Z")};
+  }
+
+  updateCustomDateFields(bounds, preview = false) {
+    const {period, custom_start:start, custom_end:end} = this.form.elements;
+    const active = period.value === "custom";
+    this.shadowRoot.querySelector("#custom-period-settings").hidden = !active;
+    const note = this.shadowRoot.querySelector("#custom-period-note");
+    note.hidden = !active;
+    start.disabled = end.disabled = !active;
+    if (!active) return;
+    if (!bounds.reason) {
+      for (const input of [start,end]) {
+        input.min = bounds.min;
+        input.max = bounds.max;
+      }
+      if (!start.value && !end.value) {
+        start.value = [bounds.min, this.shiftDateKey(bounds.max,-6)].sort().pop();
+        end.value = bounds.max;
+      }
+    }
+    const range = this.validateCustomRange(bounds);
+    note.textContent = range.available
+      ? preview ? "Preview only." : "Data availability and quality are checked when you run the comparison."
+      : range.reason;
+    return range;
+  }
+
+  updatePreviewPeriods() {
+    const { period, season, season_year: year, month_basis: basis, month } = this.form.elements;
+    for (const option of period.options) {
+      option.dataset.label ??= option.textContent;
+      option.textContent = option.dataset.label;
+      option.disabled = false;
+    }
+    if (!period.value) period.selectedIndex = 0;
+    const seasonal = period.value === "season";
+    const monthly = period.value === "month";
+    this.shadowRoot.querySelector("#season-settings").hidden = !seasonal;
+    this.shadowRoot.querySelector("#month-settings").hidden = !monthly;
+    season.disabled = year.disabled = !seasonal;
+    basis.disabled = month.disabled = !monthly;
+    this.updateCustomDateFields(this.customDateBounds(true), true);
+    // These dates demonstrate the controls only. No coverage or actual period
+    // eligibility is implied; the server returns that only to Premium users.
+    const now = new Date();
+    if (seasonal) {
+      for (const option of season.options) option.disabled = false;
+      if (!season.value) season.selectedIndex = 0;
+      const selected = year.value;
+      const currentYear = now.getFullYear();
+      const years = [currentYear, currentYear - 1];
+      year.replaceChildren(...years.map(y => new Option(season.value === "summer" ? y + "–" + (y + 1) : String(y), String(y))));
+      year.value = years.map(String).includes(selected) ? selected : String(years[0]);
+    }
+    if (monthly) {
+      for (const option of basis.options) {
+        option.disabled = false;
+        option.textContent = option.value === "billing" ? "Billing period" : "Calendar month";
+      }
+      if (!basis.value) basis.selectedIndex = 0;
+      const selected = month.value;
+      const fmt = new Intl.DateTimeFormat("en-AU", {month:"long",year:"numeric",timeZone:"UTC"});
+      const options = Array.from({length:12}, (_,i) => {
+        const date = new Date(Date.UTC(now.getFullYear(), now.getMonth() - i - 1, 1));
+        const key = date.getUTCFullYear() + "-" + String(date.getUTCMonth() + 1).padStart(2,"0");
+        const label = fmt.format(date);
+        return new Option(basis.value === "billing" ? "Period ending " + label : label,key);
+      });
+      month.replaceChildren(...options);
+      month.value = options.some(o=>o.value===selected) ? selected : options[0].value;
+    }
+    this.periodEligible = false;
+  }
+
   updateSeasonChoices() {
+    if (this.account === "free") {
+      this.updatePreviewPeriods();
+      return;
+    }
     if (!this.coverage) return;
     const { period, season, season_year: year, month_basis: basis, month } = this.form.elements;
     const seasons = this.coverage.seasons ?? {};
     const seasonAvailable = Object.values(seasons).some(years => years.length);
     const reasons = new Map();
+    const customBounds = this.customDateBounds();
     for (const option of period.options) {
       option.dataset.label ??= option.textContent;
       const state = this.coverage.periods[option.value];
       const reason = option.value === "season"
         ? this.account !== "premium" ? "Premium only." :
           seasonAvailable ? "" : this.coverage.simulator_reason || this.coverage.season_reason || "No completed season meets data-quality requirements."
+        : option.value === "custom" ? customBounds.reason || ""
         : state?.available ? "" : state?.reason || "Unavailable.";
       option.disabled = Boolean(reason);
       option.textContent = option.dataset.label + (reason ? " · " + reason : "");
@@ -896,6 +1153,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       month.value = rows.some(m=>m.key===selected && m.available) ? selected : rows.find(m=>m.available)?.key || "";
       q = rows.find(m=>m.key===month.value);
     }
+    const customRange = this.updateCustomDateFields(customBounds);
+    if (period.value === "custom") q = customRange;
     this.periodEligible = Boolean(period.value && (q ? q.available : seasonal && year.value));
     const warning = this.shadowRoot.querySelector("#quality-warning");
     const warnings = q?.warnings || [];
@@ -906,6 +1165,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   async loadCatalogue() {
+    if (!this.canBrowseSimulator()) return;
     this.catalogueLoading = true;
     try {
       const ref = await fetch("https://api.github.com/repos/ha-energymanager/energy-manager-tariffs/git/ref/heads/main-v2",
@@ -938,7 +1198,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       }
       this.catalogueCommit = object.sha;
       this.catalogue = index.plans;
-      this.filterPlans((this._hass.states["input_select.electricity_distributor"]?.state || "").trim());
+      if (this.canBrowseSimulator()) this.filterPlans((this._hass.states["input_select.electricity_distributor"]?.state || "").trim());
     } catch (error) {
       this.catalogueFailed = true;
       this.selectionHint.textContent = "";
@@ -992,6 +1252,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   filterPlans(distributor) {
+    if (!this.canBrowseSimulator()) return;
     this.distributor = distributor;
     this.postcode = String(this._hass.states["input_text.postcode"]?.state ?? "");
     const postcodeNetworks = /^\d{4}$/.test(this.postcode) ? this.postcodes?.[this.postcode] : null;
@@ -1018,6 +1279,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     location.textContent = /^\d{4}$/.test(this.postcode)
       ? area + " · Postcode " + this.postcode + (postcodeMismatch ? " (check distributor)" : !postcodeNetworks ? " (postcode not verified)" : "")
       : area + " · Set your postcode in Energy Manager to refine available plans.";
+    if (state && this.hasValidPostcode() && !postcodeMismatch) {
+      location.textContent += " · " + this.plans.length + " compatible plans";
+    }
     this.planAvailabilityNotice = !this.hasValidPostcode() ? "Enter your postcode to see available tariffs." :
       postcodeMismatch ? "Your postcode does not match your configured electricity distributor." :
       !this.plans.length ? (states.length > 1 ? "Select your current plan in Other tariff settings to identify your state." :
@@ -1039,14 +1303,14 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     const container = this.shadowRoot.querySelector("#alternatives");
     const selected = new Set([...container.querySelectorAll("input:checked")].map(input => input.value));
     container.replaceChildren();
-    const maximum = this.account === "premium" ? 4 : this.account === "free" ? 1 : 0;
+    const maximum = this.canBrowseSimulator() ? 4 : 0;
     const refresh = () => {
       const checked = container.querySelectorAll("input:checked").length;
       for (const input of container.querySelectorAll("input")) input.disabled = !maximum || (!input.checked && checked >= maximum);
       this.shadowRoot.querySelector("#tariff-selection").textContent =
         maximum ? checked + "/" + maximum + " selected" : "Account tier pending";
       const current = this.form.elements.current.value;
-      this.form.querySelector('button[type="submit"]').disabled = !this.hasValidPostcode() || this.busy || this.usageBlocked || !checked || !current || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible;
+      this.form.querySelector('button[type="submit"]').disabled = !this.hasValidPostcode() || this.busy || this.usageBlocked || !checked || !current || this.account !== "premium" || !this.coverage || !this.form.elements.period.value || !this.periodEligible;
       this.selectionHint.textContent = this.busy ? "" : this.planAvailabilityNotice ||
         (!current ? "Select your current tariff." :
           !checked ? "Choose at least one plan under Alternative tariffs." :
@@ -1077,6 +1341,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   filterChoices() {
+    if (!this.canBrowseSimulator()) return;
     const search = this.shadowRoot.querySelector("#tariff-search").value.trim().toLowerCase();
     const options = [...this.shadowRoot.querySelectorAll("#alternatives label")];
     const retailer = this.shadowRoot.querySelector("#tariff-retailer").value;
@@ -1158,9 +1423,15 @@ class EnergyManagerTariffSimulator extends HTMLElement {
 
   async run(event) {
     event.preventDefault();
+    if (this.account !== "premium") return;
     const planIds = [...this.shadowRoot.querySelectorAll("#alternatives input:checked")].map(input => input.value);
-    if (!this.hasValidPostcode() || this.busy || this.usageBlocked || !this.account || !this.coverage || !this.form.elements.period.value || !this.periodEligible || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
+    if (!this.hasValidPostcode() || this.busy || this.usageBlocked || this.account !== "premium" || !this.coverage || !this.form.elements.period.value || !this.periodEligible || !this.catalogueCommit || !planIds.length || !this.form.reportValidity()) return;
     const values = new FormData(this.form);
+    const customRange = values.get("period") === "custom" ? this.validateCustomRange() : null;
+    if (customRange && !customRange.available) {
+      this.updateSeasonChoices();
+      return;
+    }
     // Do not submit a billing window different from the one displayed.
     if (values.get("period") === "month" && values.get("month_basis") === "billing") {
       const day = Number(this._hass?.states?.["input_number.billing_day"]?.state);
@@ -1194,6 +1465,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       this.showResult({status:"error", message:"Check your Home Assistant battery export settings and try again."});
       return;
     }
+    const dynamicCharging = this.readDynamicCharging();
+    if (dynamicCharging === null) {
+      this.shadowRoot.querySelector("#battery-settings").open = true;
+      this.showResult({status:"error", message:"Home Assistant Dynamic Charging setting is unavailable. Check input_boolean.dynamic_charging and try again."});
+      return;
+    }
     this.jobId = null;
     const randomBytes = crypto.getRandomValues(new Uint8Array(16));
     const hex = Array.from(randomBytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -1217,13 +1494,15 @@ class EnergyManagerTariffSimulator extends HTMLElement {
           plan_ids: planIds, current_plan_id: currentPlan,
           response_format: "dashboard", catalogue_commit: this.catalogueCommit,
           scheduled_export: exportSettings.periods.some(p => p.enabled), export_settings: exportSettings, battery,
+          dynamic_charging: dynamicCharging,
           ...(solar ? {solar} : {}),
           ev: {
             mode: values.get("ev_mode"),
             ...(values.has("ev_power_kw") ? { power_kw: Number(values.get("ev_power_kw")),
               site_import_limit_w: Number(values.get("grid_import_limit_w")) } : {})
           },
-          ...(values.get("period") ? { period: values.get("period") } : {}),
+          ...(customRange ? {start_utc:customRange.start_utc, end_utc:customRange.end_utc}
+            : values.get("period") ? { period: values.get("period") } : {}),
           ...(values.get("period") === "season" ? {
             season: values.get("season"), season_year: Number(values.get("season_year"))
           } : {}),
@@ -1247,7 +1526,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   async cancelComparison() {
-    if (!this.requestId || this.cancelling || this.jobPhase === "running") return;
+    if (this.account !== "premium" || !this.requestId || this.cancelling || this.jobPhase === "running") return;
     this.cancelling = true;
     this.cancelButton.disabled = true;
     this.jobStatus.textContent = "Cancelling comparison…";
@@ -1270,7 +1549,12 @@ class EnergyManagerTariffSimulator extends HTMLElement {
   }
 
   showResult(result) {
-    if (!result || typeof result !== "object") return;
+    if (!result || typeof result !== "object" || this.account !== "premium") return;
+    if (result.code === "premium_required" || result.account === "free") {
+      this.setSimulatorAccess("free");
+      this.requestCoverage(this._hass);
+      return;
+    }
     if (result.retry_at_utc) this.setUsageLimit(result.retry_at_utc);
     if (result.status === "cancelling") {
       this.busy = true;
@@ -1715,6 +1999,9 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       show(assumptions, "Excluded recorded EV charging · " + kwh(report.ev.recorded_kwh));
     }
     show(assumptions, "Supply charge · " + currency.format(report.daily_supply_charge_aud) + " per day");
+    if (typeof report.policy?.dynamic_charging === "boolean") {
+      show(assumptions, "Dynamic charging · " + (report.policy.dynamic_charging ? "On" : "Off"));
+    }
     show(assumptions, "Grid charging to peak · " + (report.policy?.grid_charge_to_peak
       ? number.format(report.policy?.peak_target_soc_pct) + "% battery target" : "Off"));
     if (report.policy?.export_reserve_strategy) {
