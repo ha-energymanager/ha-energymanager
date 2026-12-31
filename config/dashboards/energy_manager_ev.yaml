@@ -290,8 +290,6 @@ views:
                 name: EV Circuit Size in Amps
               - entity: input_boolean.em_ev_circuit_upstream
                 name: Upstream Circuit
-              - entity: input_select.em_ev_site_phases
-                name: Single or 3-Phase Power
               - entity: input_number.em_ev_grid_max
                 name: Amps per phase (max grid import)
               - entity: input_boolean.em_ev_allow_grid
