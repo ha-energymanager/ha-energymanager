@@ -57,6 +57,8 @@ views:
                   **Inverter Size:** This should be the advertised inverter
                   size, in kW.
 
+                  **Phases:** Select either 1 phase or 3 phase, as appropriate.
+                  
                   **Battery Charge and Discharge Power Limit:** Check your manual
                   or with your installer to find out what the maximum charge and
                   discarge limits are for your batteries.
@@ -127,6 +129,8 @@ views:
                       entity: input_number.battery_install_cost_2
                   - entity: input_number.inverter_import_limit
                     name: Inverter Size (kW)
+                  - entity: input_select.em_ev_site_phases
+                    name: Single or 3-Phase Power
                   - entity: input_number.battery_charge_power_hardlimit
                     name: Battery Charge Limit (W)
                     icon: mdi:battery-arrow-up
