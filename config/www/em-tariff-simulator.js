@@ -648,6 +648,7 @@ class EnergyManagerTariffSimulator extends HTMLElement {
       numberState("input_number.inverter_reserved_soc_backup")
     ].filter(value => Number.isFinite(value) && value >= 0 && value <= 100);
     const defaults = {
+      grid_import_limit_w: state("input_select.em_ev_site_phases") === "3" ? 43470 : 14490,
       min_soc_pct: socFloors.length ? Math.max(...socFloors) : NaN,
       target_soc_pct: Number(this.config.battery?.max_soc_pct ?? state("input_number.inverter_max_soc"))
     };
