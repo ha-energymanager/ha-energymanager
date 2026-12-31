@@ -439,8 +439,8 @@ class EnergyManagerTariffSimulator extends HTMLElement {
     }
     this.fields = [
       ["capacity_kwh", "Battery capacity (kWh)", "", "any", "input_number.battery_capacity"],
-      ["charge_limit_w", "Charge limit (W)", "", 1, "input_number.inverter_max_charge_power"],
-      ["discharge_limit_w", "Discharge limit (W)", "", 1, "input_number.inverter_max_discharge_power"],
+      ["charge_limit_w", "Charge limit (W)", "", 1, "input_number.battery_charge_power_hardlimit"],
+      ["discharge_limit_w", "Discharge limit (W)", "", 1, "input_number.battery_discharge_power_hardlimit"],
       ["export_limit_w", "Export limit (W)", "", 1, "input_number.inverter_export_power_hardlimit"],
       ["min_soc_pct", "Minimum SOC (%)", "", "any"],
       ["max_soc_pct", "Maximum SOC (%)", 100, 1, "input_number.inverter_max_soc"],
