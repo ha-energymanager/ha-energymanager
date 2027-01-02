@@ -397,22 +397,22 @@
             <li>Export Tariff #{{ t.period }} — {{ 'Monthly average' if t.monthly else 'Daily allowance' }}
             <ul>
               {% if t.today_kwh is number %}
-                <li>Exported today: {{ t.today_kwh | round(1) }} kWh{% if not t.monthly %} / {{ t.daily_allowance_kwh | round(1) }} kWh primary allowance{% endif %}</li>
+                <li>Exported today: {{ t.today_kwh | round(1) }} kWh{% if not t.monthly %} (of {{ t.daily_allowance_kwh | round(1) }} kWh allowance){% endif %}</li>
               {% else %}
                 <li>Today's export usage unavailable (incomplete history)</li>
               {% endif %}
               {% if t.complete and t.used_kwh is number and t.allowance_kwh is number and t.remaining_kwh is number %}
                 {% if t.monthly %}
-                  <li>Billing-cycle export: {{ t.used_kwh | round(1) }} / {{ t.allowance_kwh | round(1) }} kWh</li>
+                  <li>Billing-cycle export: {{ t.used_kwh | round(1) }} of {{ t.allowance_kwh | round(1) }} kWh</li>
                   {% if t.average_to_date_kwh is number %}
-                    <li>Average per billing day to date: {{ t.average_to_date_kwh | round(1) }} / {{ t.daily_allowance_kwh | round(1) }} kWh/day (includes today)</li>
+                    <li>Average per billing day to date: {{ t.average_to_date_kwh | round(1) }} of {{ t.daily_allowance_kwh | round(1) }} kWh/day (includes today)</li>
                   {% endif %}
                   {% if t.remaining_daily_average_kwh is number %}
                     <li>Available average: {{ t.remaining_daily_average_kwh | round(1) }} kWh/day over {{ t.days_remaining }} days (including today)</li>
                   {% endif %}
                   <li>Next reset: {{ t.cycle_end }}</li>
                 {% endif %}
-                <li>Primary allowance remaining: {{ t.remaining_kwh | round(1) }} kWh{% if t.remaining_kwh <= 0 %} (exhausted){% endif %}</li>
+                <li>Allowance remaining: {{ t.remaining_kwh | round(1) }} kWh{% if t.remaining_kwh <= 0 %} (exhausted){% endif %}</li>
               {% else %}
                 <li>Allowance history incomplete — excess rate used for decisions</li>
               {% endif %}
